@@ -1393,6 +1393,11 @@ class BookingWorkflowTests(TestCase):
         ])
         with patch('workspace.class_utilization._load_room_catalog', return_value=catalog):
             response = self.client.get(reverse('classroom_maintenance'), {'campus': 'vsp', 'q': 'ICT'})
+            head = response.content.split(b'</head>', 1)[0]
+            self.assertIn(b'classroom_maintenance.css', head)
+            self.assertIn(b'typography.css', head)
+            for label in ('All buildings', 'All floors', 'All classrooms'):
+                self.assertContains(response, f'<option value="">{label}</option>', html=True)
             self.assertEqual(response.context['campuses'], ['HYD', 'OLD', 'VSP'])
             self.assertContains(response, '<option value="VSP" selected>VSP</option>', html=True)
             self.assertEqual([record.campus for record in response.context['page']], ['VSP'])

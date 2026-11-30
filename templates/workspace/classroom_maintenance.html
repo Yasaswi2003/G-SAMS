@@ -1,8 +1,12 @@
 {% extends 'base.html' %}
 {% load static %}
-{% block body %}
+{% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=management-45">
+<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
+{% endblock %}
+{% block late_typography %}{% endblock %}
+{% block body %}
 <main class="classroom-design cm-manage">
     <div class="cm-manage-hero">
         <div><h1>Manage Classroom Maintenance</h1><p>Manage classroom maintenance schedules across all campuses.</p></div>
@@ -15,9 +19,9 @@
         {% if filters.status %}<input type="hidden" name="status" value="{{ filters.status }}">{% endif %}
         <label>Search<input name="q" value="{{ filters.q }}" placeholder="Reference, reason or classroom"></label>
         <label>Campus<select name="campus"><option value="">All campuses</option>{% for campus in campuses %}<option value="{{ campus }}"{% if campus|lower == filters.campus|lower %} selected{% endif %}>{{ campus }}</option>{% endfor %}</select></label>
-        <label>Building<select name="building" data-cm-filter="building"></select></label>
-        <label>Floor<select name="floor" data-cm-filter="floor"></select></label>
-        <label>Classroom<select name="room" data-cm-filter="room"></select></label>
+        <label>Building<select name="building" data-cm-filter="building"><option value="">All buildings</option></select></label>
+        <label>Floor<select name="floor" data-cm-filter="floor"><option value="">All floors</option></select></label>
+        <label>Classroom<select name="room" data-cm-filter="room"><option value="">All classrooms</option></select></label>
         <label>Date<input type="date" name="date" value="{{ filters.date }}"></label>
         <div class="cm-filter-actions"><button type="submit" class="cm-primary">Apply Filters</button><a href="{% url 'classroom_maintenance' %}" class="cm-clear">Clear</a></div>
     </form>
