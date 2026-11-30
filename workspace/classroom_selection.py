@@ -1,8 +1,36 @@
 """Progressive room-master selection, reusing timetable occupancy and bookings."""
+import re
 from collections import defaultdict
 from django.utils import timezone
 from .models import ClassroomBooking
 from .holidays import closures_on
+
+
+PLAYGROUND_SPORTS = {
+    'badmintoncourt': 'Badminton Court',
+    'basketballcourt': 'Basketball Court',
+    'cricketground': 'Cricket Ground',
+    'footballcourt': 'Football Court',
+    'footballground': 'Football Ground',
+    'functionalfitness': 'Functional Fitness',
+    'handballcourt': 'Handball Court',
+    'kabaddicourt': 'Kabaddi Court',
+    'tabletenniscourt': 'Table Tennis Court',
+    'tennisarena': 'Tennis Arena',
+    'throwballcourt': 'Throwball Court',
+    'volleyballcourt': 'Volleyball Court',
+    'yogahall': 'Yoga Hall',
+}
+
+
+def playground_sport(room):
+    if re.sub(r'\s+', '', room['building']).casefold() != 'playground':
+        return '', ''
+    code = re.sub(r'\s+', '', room['room_code']).casefold()
+    match = re.fullmatch(r'([a-z]+)([0-9]*)', code)
+    if not match:
+        return '', ''
+    return PLAYGROUND_SPORTS.get(match[1], ''), match[2]
 
 
 def maintenance_status(windows, full_day, *, details, full_day_label='Under Maintenance'):
@@ -71,12 +99,27 @@ def selection_context(request, rooms, schedules, filters, today, *, partially_bo
                 details='Open the timetable to see all maintenance windows.',
                 full_day_label='Maintenance' if room.get('maintenance') else 'Under Maintenance',
             )
-        return {**room,'state':state,'state_label':label,'floor_label':room.get('floor_code') or 'Not recorded',
+        sport, number = playground_sport(room)
+        display = {
+            'room_group': sport or room['category_label'],
+            'display_code': f'{sport} {number}'.strip() if sport else room['room_code'],
+        }
+        if sport.endswith(' Court'):
+            display['tile_label'] = f'Court {number}' if number else 'Unnumbered court'
+        if sport:
+            display.update(category_key='sports', category_label='Sports Facility')
+        return {**room,**display,'state':state,'state_label':label,'floor_label':room.get('floor_code') or 'Not recorded',
                       'maintenance_hint':hint,
                       'url':link(campus=room['campus'],building=room['building_key'],floor=room.get('floor_code') or '__unrecorded__',room=room['key'])}
 
     cards_by_floor = {
-        floor_key: [classroom_card(room) for room in floor_rooms]
+        floor_key: sorted(
+            (classroom_card(room) for room in floor_rooms),
+            key=lambda card: (card['room_group'], [
+                int(part) if index % 2 else part.casefold()
+                for index, part in enumerate(re.split(r'([0-9]+)', card['display_code']))
+            ]),
+        )
         for floor_key, floor_rooms in rooms_by_floor.items()
     }
     cards = cards_by_floor.get(floor, ())
@@ -86,6 +129,8 @@ def selection_context(request, rooms, schedules, filters, today, *, partially_bo
         floor_rooms = rooms_by_floor[choice['key']]
         card = {**choice, 'url': link(floor=choice['key'], room=''), 'room_count': len(floor_rooms),
                 'classrooms': cards_by_floor.get(choice['key'], ())}
+        card['available_count'] = sum(room['state'] == 'available' for room in card['classrooms'])
+        card['occupied_count'] = sum(room['state'] == 'occupied' for room in card['classrooms'])
         windows_by_date = defaultdict(lambda: defaultdict(list))
         floor_windows = {}
         for room in floor_rooms:

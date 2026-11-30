@@ -163,7 +163,13 @@ def build_analytics(params, *, snapshot=False, catalog=None, timetable_cache=Non
         {'title':'Classroom utilization (%)','data':[{'label':'Occupied','value':utilization},{'label':'Available','value':round(100-utilization,2) if capacity else 0}]},
         {'title':'Faculty booking activity','data':series(qs.filter(booking_source='teacher_request'),'teacher_id')},
         {'title':'HOD decisions (includes reconsiderations)','data':[{'label':str(r['performed_by__username'])+' / '+r['action'],'value':r['total']} for r in reviewers.values('performed_by__username','action').annotate(total=Count('id')).order_by('performed_by__username','action')]},
-        {'title':'Admin direct vs faculty requests','data':[{'label':'Admin direct','value':qs.filter(booking_source='admin_direct').count()},{'label':'Faculty requests','value':qs.filter(booking_source='teacher_request').count()}]},
+        {'title':'Booking sources','data':[
+            {'label':label,'value':qs.filter(booking_source=source).count()}
+            for source, label in (
+                ('admin_direct', 'Admin direct'), ('hoi_direct', 'HOI direct'),
+                ('hod_direct', 'HOD direct'), ('teacher_request', 'Faculty requests'),
+            )
+        ]},
     ]
     return {'utilization_summary':utilization_summary,'dashboard':dashboard,'cards':cards,'charts':charts,'start':start.isoformat(),'end':end.isoformat(),'utilization':utilization,'occupied_hours':round(occupied/60,2),'capacity_hours':capacity/60,'metric_note':'Utilization is the union of master timetable classes and filtered confirmed bookings, Monday-Friday 08:00-16:00. Pending and rejected requests do not count as occupied. Trends use booking date.'}
 

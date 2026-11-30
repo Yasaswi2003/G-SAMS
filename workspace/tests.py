@@ -115,6 +115,38 @@ class ClassUtilizationMasterDataTests(SimpleTestCase):
                 self.assertEqual(rooms[0]["category_key"], expected_key)
                 self.assertEqual(rooms[0]["category_label"], expected_label)
 
+    def test_report_categories_use_named_category_before_generic_descriptors(self):
+        from .class_utilization import _report_room_category
+        cases = [
+            ({"room_category": " class room ", "theory_lab": "LAB"}, "classroom"),
+            ({"room_category": "General", "theory_lab": "lab"}, "lab"),
+            ({"room_category": "GENERAL", "theory_lab": "Hall"}, "hall"),
+            ({"room_category": "General", "theory_lab": "Interview Rooms"}, "interview"),
+            ({"room_category": "General", "theory_lab": "Theory"}, "general"),
+            ({"room_category": "l1", "theory_lab": "LAB"}, "l1"),
+            ({"room_category": "L2"}, "l2"),
+            ({"room_category": "Psychology Lab", "theory_lab": "LAB"}, "psychology"),
+            ({"room_category": "Staff Room", "theory_lab": "LAB"}, "staff"),
+            ({"room_category": "Research Scholar Room", "theory_lab": "LAB"}, "research"),
+            ({"room_category": "Meditation hall"}, "meditation"),
+            ({"room_category": "Seminar Hall (Gandhi sabha)"}, "hall"),
+            ({"room_category": "SHED", "theory_lab": "LAB"}, None),
+            ({"room_category": None, "theory_lab": "LAB"}, None),
+            ({"room_category": "General", "room_name": "Collaboration room"}, "general"),
+        ]
+        for record, expected in cases:
+            with self.subTest(record=record):
+                self.assertEqual(_report_room_category(record), expected)
+
+    def test_report_excludes_room_with_disallowed_duplicate_master_row(self):
+        rooms, _, _ = _build_room_catalog([
+            {"campus_code": "VSP", "building_code": "ICT", "room_code": "101",
+             "room_category": "General", "theory_lab": "LAB"},
+            {"campus_code": "VSP", "building_code": "ICT", "room_code": "101",
+             "room_category": "SHED", "room_name": "Studio", "capacity": 30},
+        ])
+        self.assertIsNone(rooms[0]["report_category_key"])
+
     def test_timetable_room_is_matched_by_campus_and_building(self):
         rooms, room_by_key, aliases = _build_room_catalog([
             {

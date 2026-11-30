@@ -426,6 +426,8 @@ class ClassroomBooking(models.Model):
 
     @property
     def admin_decision_label(self):
+        if self.booking_source in ('hoi_direct', 'hod_direct'):
+            return 'Not required'
         if self.status in ('withdrawn', 'cancelled', 'hod_rejected'):
             return 'Not required'
         if self.status == 'pending':

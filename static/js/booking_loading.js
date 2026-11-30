@@ -35,11 +35,16 @@
         status.textContent = 'Loading…';
     }
 
-    function begin(immediate = false) {
+    function begin(immediate = false, frameNavigation = false) {
         const modalActive = Boolean(window.Swal?.isVisible());
         let finishParent;
         try {
-            if (window.parent !== window) finishParent = window.parent.BookingLoading?.begin();
+            if (window.parent !== window) {
+                const parentLoading = window.parent.BookingLoading;
+                finishParent = frameNavigation && window.frameElement && parentLoading?.beginFrameNavigation
+                    ? parentLoading.beginFrameNavigation(window.frameElement)
+                    : parentLoading?.begin();
+            }
         } catch { /* A standalone embedded page can use its own indicator. */ }
 
         const finish = () => {
@@ -78,9 +83,21 @@
         finally { finish(); }
     }
 
+    function beginFrameNavigation(frame) {
+        const finish = begin();
+        const stop = () => {
+            frame.removeEventListener('load', stop);
+            frame.removeEventListener('error', stop);
+            finish();
+        };
+        frame.addEventListener('load', stop);
+        frame.addEventListener('error', stop);
+        return stop;
+    }
+
     function startNavigation(immediate = false) {
         if (navigation) return;
-        const finish = begin(immediate);
+        const finish = begin(immediate, true);
         navigation = () => {
             navigation = null;
             finish();
@@ -192,5 +209,5 @@
     window.addEventListener('popstate', () => navigation?.());
     window.navigation?.addEventListener('navigateerror', () => navigation?.());
 
-    window.BookingLoading = {begin, run, navigate, loadFrame, isBusy: () => pending.size > 0};
+    window.BookingLoading = {begin, beginFrameNavigation, run, navigate, loadFrame, isBusy: () => pending.size > 0};
 })();

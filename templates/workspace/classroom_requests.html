@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="{% static 'user/css/classroom_requests.css' %}?v=backdrop-1">
 <main class="classroom-design bw{% if booking_role == 'TEACHER' %} bw-teacher{% endif %}">
 <div class="bw-hero"><div><h1>Classroom Booking Management</h1>
-<p>{% if booking_role == 'TEACHER' %}Track your booking requests and decisions. Book a classroom from the timetable.{% elif booking_role == 'HOD' %}Review requests from your department and campus. Your approval completes the booking decision.{% elif booking_role == 'HOI' %}Read-only monitoring for your assigned campus.{% elif booking_role == 'ADMIN' %}Manage requests, allocate rooms and confirm bookings across all campuses.{% else %}An active Teacher, HOD, HOI or Admin role is required.{% endif %}</p>
+<p>{% if booking_role == 'TEACHER' %}Track your existing booking requests and decisions. Contact your administrator for a new classroom booking.{% elif booking_role == 'HOD' %}Review department requests and book classrooms from the timetable for your assigned campus.{% elif booking_role == 'HOI' %}View bookings and book classrooms from the timetable for your assigned campus.{% elif booking_role == 'ADMIN' %}Manage requests, allocate rooms and confirm bookings across all campuses.{% else %}An active Teacher, HOD, HOI or Admin role is required.{% endif %}</p>
 </div></div>
 <div id="bw-message" class="bw-notice" role="status" hidden></div>
 <section class="bw-card" id="bw-requests-panel"><h2>{% if booking_role == 'TEACHER' %}My Booking Requests{% elif booking_role == 'HOD' %}Department Approval Requests{% elif booking_role == 'HOI' %}Campus Booking Monitoring{% else %}All Booking Requests{% endif %}</h2>
@@ -50,7 +50,7 @@
 <dl><dt>Current status</dt><dd><span class="bw-badge bw-{{ b.status }}">{{ b.management_status_label }}</span></dd></dl>
 <dl><dt>Submitted</dt><dd>{{ b.created_at|date:'d M Y h:i A' }}</dd></dl>
 <dl><dt>Subject</dt><dd>{{ b.subject_name|default:'Not specified' }}{% if b.subject_code %} ({{ b.subject_code }}){% endif %}</dd></dl>
-<dl><dt>Source</dt><dd>{% if b.booking_source == 'admin_direct' %}Admin Direct Booking{% else %}Teacher Request{% endif %}</dd></dl>
+<dl><dt>Source</dt><dd>{% if b.booking_source == 'admin_direct' %}Admin Direct Booking{% elif b.booking_source == 'hoi_direct' %}HOI Direct Booking{% elif b.booking_source == 'hod_direct' %}HOD Direct Booking{% else %}Teacher Request{% endif %}</dd></dl>
 </div>
 <div class="bw-purpose-popover" id="bw-purpose-{{ b.pk }}" popover tabindex="0" role="region" aria-label="Full booking purpose">
     <strong>Booking Purpose</strong><p>{{ b.purpose }}</p>
@@ -109,7 +109,7 @@
 {{ rooms|json_script:'bw-rooms' }}
 {{ revision_token|json_script:'bw-revision-token' }}
 </main>
-<script src="{% static 'js/classroom_booking.js' %}?v=revision-12"></script><script src="{% static 'js/booking_live.js' %}?v=4"></script>
+<script src="{% static 'js/classroom_booking.js' %}?v=revision-14"></script><script src="{% static 'js/booking_live.js' %}?v=4"></script>
 <script>
 (() => {
 const rooms = JSON.parse(document.getElementById('bw-rooms').textContent);

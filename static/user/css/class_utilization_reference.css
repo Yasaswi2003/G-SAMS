@@ -1,0 +1,264 @@
+/* Class Utilization - G-Seat Allocation System reference design.
+   Loaded last on the Class Utilization page so it overrides earlier styles. */
+.cu-ref,.cu-timetable-modal,.cu-popup-page{
+  --brand:#0B6E63; --brand-dk:#085A51; --brand-50:#E7F3F1;
+  --bg:#F3F6F6; --card:#FFFFFF; --ink:#17242B; --muted:#5F6E75; --line:#DFE6E7; --soft:#F7FAFA;
+  --available:#178A4C; --available-bg:#F4FBF7;
+  --partial:#2B63C6;   --partial-bg:#F4F8FE;
+  --occupied:#C0392B;  --occupied-bg:#FEF6F5;
+  --reserved:#C77700;  --reserved-bg:#FFFAF0;
+  --maint:#6B7280;     --maint-bg:#F5F6F7;
+  font-family:"Public Sans","Segoe UI",Arial,sans-serif;
+}
+.classroom-design.cu-page.cu-ref{background:var(--bg);color:var(--ink);padding:24px 28px 48px;font-size:15px;line-height:1.5}
+.cu-ref :focus-visible{outline:3px solid #F2B705!important;outline-offset:2px}
+.cu-ref .cu-filter-field :is(input,select):focus{border-color:var(--line)!important}
+.cu-ref .cu-filter-field :is(input,select):focus-visible{outline:none!important;border-color:var(--muted)!important}
+
+/* Page head */
+.cu-ref .cu-header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:0}
+.classroom-design.cu-ref .cu-header h1{margin:0!important;font-size:1.75rem!important;font-weight:800!important;letter-spacing:-.01em!important;color:var(--ink)}
+.classroom-design.cu-ref .cu-header p{margin:4px 0 0;color:var(--muted);font-size:15px!important}
+.classroom-design.cu-ref .cu-source-label{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--ink);font-size:.85rem;font-weight:600;letter-spacing:0;text-transform:none}
+.cu-ref .cu-live-dot{width:8px;height:8px;border-radius:50%;background:#E0412F;box-shadow:0 0 0 0 rgba(224,65,47,.5);animation:cu-ref-pulse 2s infinite}
+@keyframes cu-ref-pulse{70%{box-shadow:0 0 0 7px rgba(224,65,47,0)}100%{box-shadow:0 0 0 0 rgba(224,65,47,0)}}
+@media (prefers-reduced-motion:reduce){.cu-ref .cu-live-dot{animation:none}}
+
+/* Cards */
+.classroom-design.cu-ref :is(.cu-filter-card,.cu-selection-panel,.cu-panel){background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:none}
+
+/* Filters */
+.classroom-design.cu-ref .cu-filter-card{margin:18px 0 0;padding:14px 16px}
+.cu-ref .cu-filter-form{grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end}
+.cu-ref .cu-filter-form-with-week{grid-template-columns:repeat(4,minmax(0,1fr)) auto}
+.cu-ref .cu-filter-field label{font-size:.82rem;font-weight:600;color:var(--muted);text-transform:none;letter-spacing:0;margin-bottom:4px}
+.cu-ref .cu-filter-field label span{color:var(--occupied)}
+.classroom-design.cu-ref :is(.cu-filter-field select,.cu-filter-field input){height:40px;min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:15px}
+.cu-ref .cu-filter-actions{display:flex;gap:8px}
+.cu-ref .cu-button{height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:600;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;cursor:pointer;text-decoration:none;box-shadow:none}
+.cu-ref .cu-button:hover{background:var(--soft)}
+.cu-ref .cu-button-primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.cu-ref .cu-button-primary:hover{background:var(--brand-dk);color:#fff}
+
+/* KPI cards: four separate cards */
+.classroom-design.cu-ref .ref-metrics{margin:14px 0 0;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr));border:0;border-radius:0;background:none;overflow:visible}
+.classroom-design.cu-ref .ref-metric{--cu-metric-accent:#008b83;position:relative;overflow:hidden;display:block;box-sizing:border-box;min-height:104px;padding:12px 14px;border:1px solid var(--cu-metric-accent);border-radius:14px;background:#fff;box-shadow:none;transition:transform .2s,box-shadow .2s}
+.classroom-design.cu-ref .ref-metric:last-child{border-right:1px solid var(--cu-metric-accent)}
+.classroom-design.cu-ref .ref-metric:before{content:"";display:block;position:absolute;top:0;left:12px;right:12px;height:3px;background:var(--cu-metric-accent);border-radius:0 0 3px 3px}
+.classroom-design.cu-ref .ref-metric:nth-child(2){--cu-metric-accent:#159447}
+.classroom-design.cu-ref .ref-metric:nth-child(3){--cu-metric-accent:#c06a0a}
+.classroom-design.cu-ref .ref-metric:nth-child(4){--cu-metric-accent:#65758c}
+.classroom-design.cu-ref .ref-metric:hover{background:#fbfefd;box-shadow:0 4px 12px #123c300c;transform:translateY(-2px)}
+.cu-ref .ref-icon{display:none}
+.classroom-design.cu-ref .ref-metric p{margin:0 0 6px;font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#6e9097}
+.cu-ref .ref-metric-heading{padding-inline-end:30px}
+.cu-ref .ref-metric-heading .cu-category-info{position:absolute;inset-block-start:8px;inset-inline-end:10px;width:26px;height:26px;border:0;background:transparent}
+.cu-ref .ref-metric-heading .cu-category-info i{font-size:16px}
+.cu-ref .cu-metric-report-open{position:absolute;inset:0;width:100%;border:0;border-radius:inherit;background:transparent;cursor:pointer}
+.cu-ref .cu-metric-report-open:focus-visible{outline-offset:-4px}
+.cu-ref .cu-room-list-report tbody tr:nth-child(odd){background:var(--soft)}
+.classroom-design.cu-ref .ref-metric strong{display:block;margin:4px 0;font-size:2.15rem!important;font-weight:400!important;line-height:1.15;color:var(--cu-metric-accent)}
+.classroom-design.cu-ref .ref-metric .ref-time{font-size:1.85rem!important;padding:0}
+.classroom-design.cu-ref .ref-metric small{display:block;margin-top:6px;font-size:.82rem;color:#6e9097}
+@media (max-width:1100px){
+  .cu-ref .cu-filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cu-ref .cu-filter-actions{grid-column:1/-1}
+  .classroom-design.cu-ref .ref-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:560px){.cu-ref .cu-filter-form{grid-template-columns:1fr}}
+
+/* Room panel */
+.classroom-design.cu-ref .cu-selection-panel{margin:16px 0 0;padding:0;container-type:normal}
+.cu-ref .cu-classroom-selection-head{align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);margin:0}
+.classroom-design.cu-ref .cu-selection-panel h2{margin:0;font-size:1.2rem;font-weight:700;color:var(--ink)}
+.cu-ref .cu-selection-note{margin:2px 0 0;color:var(--muted);font-size:.88rem}
+.cu-ref .cm-selection-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cu-ref .cu-classroom-search{height:40px;width:220px;padding:0 12px 0 34px;border:1px solid var(--line);border-radius:8px;font-size:15px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235F6E75' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 11px center/16px}
+.cu-ref .cu-classroom-selection-head .cm-selection-actions .cu-classroom-search{padding-inline-start:32px;color:var(--ink)}
+.cu-ref .cu-classroom-search::placeholder{color:var(--muted);opacity:1}
+.cu-ref .cu-category-info{height:34px;width:34px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--muted)}
+.cu-ref .cu-selection-panel>:is(.cu-floor-accordions,.cu-classroom-cards,.cu-category-legend,[data-classroom-empty],.cu-selected-classroom){margin-left:20px;margin-right:20px}
+
+/* Status + type filter bar */
+.cu-ref .cu-status-filters{margin:0!important;padding:12px 20px;gap:6px;background:var(--soft);border-bottom:1px solid var(--line);color:var(--muted);font-size:.82rem;font-weight:600}
+.cu-ref .cu-status-filters>span{margin-right:4px}
+.classroom-design.cu-ref .cu-status-filter{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font-size:.85rem;font-weight:600;text-decoration:none}
+.cu-ref .cu-status-filter:before{width:9px;height:9px;margin:0;background:var(--filter-color)}
+.cu-ref .cu-status-filter b{font-weight:700;color:var(--muted)}
+.classroom-design.cu-ref .cu-status-filter[aria-pressed="true"]{border-color:var(--filter-color);background:var(--soft)}
+.cu-ref .cu-status-filter[aria-pressed="false"]{opacity:1;text-decoration:none}
+.cu-ref .cu-status-filters:has(.cu-status-filter[aria-pressed="true"]) .cu-status-filter[aria-pressed="false"]{opacity:.48}
+.cu-ref .cu-filter-available{--filter-color:var(--available)}
+.cu-ref .cu-filter-partial{--filter-color:var(--partial)}
+.cu-ref .cu-filter-occupied{--filter-color:var(--occupied)}
+.cu-ref .cu-filter-reserved{--filter-color:var(--reserved)}
+.cu-ref .cu-filter-maintenance{--filter-color:var(--maint)}
+
+/* Floors: always expanded, tag on the left */
+.classroom-design.cu-ref .cu-floor-accordions{margin-top:0;margin-bottom:0;padding:6px 0 20px;border:0;border-radius:0;background:none}
+.cu-ref .cu-floor-section{display:grid!important;grid-template-columns:150px minmax(0,1fr);gap:20px;padding:18px 0;border:0;border-bottom:1px solid var(--line);background:none}
+.cu-ref .cu-floor-section[hidden]{display:none!important}
+.cu-ref .cu-floor-section:last-child{border-bottom:0}
+.cu-ref .cu-floor-heading{display:block;padding:0;min-height:0;cursor:default;pointer-events:none}
+.cu-ref .cu-floor-heading:hover{background:none}
+.cu-ref .cu-floor-heading .cu-floor-manage{pointer-events:auto}
+.cu-ref .cu-floor-chevron{display:none}
+.cu-ref .cu-floor-title{display:block;font-size:1.5rem;font-weight:800;line-height:1.1;color:var(--ink)}
+.cu-ref .cu-floor-count{display:block;font-size:.82rem;color:var(--muted)}
+.cu-ref .cu-floor-content{padding:0;border:0}
+
+/* Room types */
+.cu-ref .cu-room-group{margin:0}
+.cu-ref .cu-room-group+.cu-room-group{margin-top:14px}
+.cu-ref .cu-room-group h3{margin:0 0 8px;font-size:.85rem;font-weight:700;color:var(--muted)}
+.cu-ref .cu-room-tiles{display:flex;flex-wrap:wrap;gap:6px}
+
+/* Room tiles: box colour = room type, dot colour = status */
+.cu-ref{--t-bg:#E8F6FC;--t-bd:#0EA5E9;--t-tx:#075985}
+.cu-ref .cu-category-l1{--t-bg:#EAF2FF;--t-bd:#3B82F6;--t-tx:#1E40AF}
+.cu-ref .cu-category-l2{--t-bg:#F3EDFF;--t-bd:#8B5CF6;--t-tx:#5B21B6}
+.cu-ref .cu-category-normal,.cu-ref .cu-category-classroom,.cu-ref .cu-category-general{--t-bg:#E6F7F3;--t-bd:#14B8A6;--t-tx:#0F766E}
+.cu-ref .cu-category-lab{--t-bg:#FFF3E6;--t-bd:#F59E0B;--t-tx:#B45309}
+.cu-ref .cu-category-hall,.cu-ref .cu-category-seminar{--t-bg:#FDECEF;--t-bd:#EC4899;--t-tx:#9D174D}
+.cu-ref .cu-category-studio{--t-bg:#F1F5E6;--t-bd:#84A33A;--t-tx:#4D6B1A}
+.cu-ref .cu-category-report tbody tr{background:var(--t-bg);color:var(--t-tx)}
+.cu-ref .cu-category-report tbody th{border-left-color:var(--t-bd)}
+.cu-ref .cu-category-report .cu-category-bar{background:var(--card);border-color:var(--t-bd)}
+.cu-ref .cu-category-report .cu-category-bar span{background:var(--t-bd)}
+.cu-ref .cu-category-report tfoot{background:var(--soft);font-weight:700}
+.cu-ref .cu-room-tile{
+  --sc:var(--status-accent);
+  box-sizing:border-box;
+  width:auto;
+  min-width:min(72px,100%);
+  max-width:min(24rem,100%);
+  min-height:34px;
+  padding:6px 9px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border:1px solid #E3E7EA;
+  border-bottom:0;
+  border-radius:6px;
+  background:var(--t-bg);
+  box-shadow:inset 0 -2px 0 var(--sc);
+  transform:none;
+}
+.cu-ref .cu-room-tile > strong{
+  min-width:0;
+  font-size:13px;
+  font-weight:600;
+  line-height:1.25;
+  color:#111827;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.cu-ref .cu-room-tile .cu-room-category-dot{display:none}
+.cu-ref .cm-card-choice:has(> .cu-room-tile){max-inline-size:100%}
+.cu-ref .cm-card-choice > .cu-room-tile{
+  min-inline-size:min(72px,100%);
+  padding-inline-end:30px;
+}
+.cu-ref .cm-card-choice > .cu-room-tile + input{
+  inset:50% 8px auto auto;
+  margin:0;
+  transform:translateY(-50%);
+}
+.cu-ref .cu-room-tile:hover,.cu-ref .cu-room-tile:focus-visible{border-color:#E3E7EA;background:var(--t-bg);box-shadow:inset 0 -2px 0 var(--sc),0 2px 8px rgba(16,30,34,.15);transform:translateY(-1px)}
+
+/* Collapsible "More" room groups */
+.cu-ref .cu-more{margin-top:14px}
+.cu-ref .cu-more[hidden]{display:none}
+.cu-more-toggle{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--muted);font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}
+.cu-ref .cu-more-toggle i{transition:transform .25s}
+.cu-ref .cu-more-toggle[aria-expanded="true"] i{transform:rotate(180deg)}
+.cu-ref .cu-more-panel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .25s ease;visibility:hidden}
+.cu-ref .cu-more-panel.open{grid-template-rows:1fr;visibility:visible}
+.cu-ref .cu-more-inner{min-height:0;overflow:hidden;padding-top:0}
+.cu-ref .cu-more-panel.open .cu-more-inner{padding-top:14px;overflow:visible}
+@media (prefers-reduced-motion:reduce){.cu-ref .cu-more-panel,.cu-ref .cu-more-toggle i{transition:none}}
+
+/* Room type filter pills */
+.cu-ref .cu-type-filters{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:12px 20px 0;background:var(--soft);color:var(--muted);font-size:.82rem;font-weight:600}
+.cu-ref .cu-type-filters>span{margin-right:4px}
+.cu-ref .cu-type-filter{box-sizing:border-box;display:inline-flex;align-self:center;align-items:center;justify-content:center;gap:6px;height:32px;min-height:32px;margin:0;padding:0 12px;border:1.5px solid #111827;border-radius:999px;background:var(--card);color:#111827;font:inherit;font-size:.85rem;font-weight:700;line-height:1;white-space:nowrap;cursor:pointer}
+.cu-ref .cu-type-filter b{min-width:0;padding:0;border-radius:0;background:none;font:inherit}
+.cu-ref .cu-type-more i{display:grid;place-items:center;width:1em;height:1em;line-height:1}
+.cu-ref .cu-type-filter[aria-pressed="true"]{background:#E5E7EB}
+.cu-ref .cu-type-filter.cu-type-grey{border-color:#9CA3AF;color:#6B7280}
+.cu-ref .cu-type-filter[hidden]{display:none}
+.cu-ref .cu-type-more[aria-expanded="true"] i{transform:rotate(180deg)}
+.cu-ref .cu-type-filter.cu-type-grey[aria-pressed="true"]{background:#F3F4F6}
+.cu-ref .cu-room-tile.cu-type-grey{--t-bg:#F3F4F6}
+.cu-ref .cu-room-tile.cu-room-available{--status-bg:var(--available-bg);--status-accent:var(--available)}
+.cu-ref .cu-room-tile.cu-room-partial{--status-bg:var(--partial-bg);--status-accent:var(--partial)}
+.cu-ref .cu-room-tile.cu-room-occupied{--status-bg:var(--occupied-bg);--status-accent:var(--occupied)}
+.cu-ref .cu-room-tile.cu-room-reserved{--status-bg:var(--reserved-bg);--status-accent:var(--reserved)}
+.cu-ref .cu-room-tile:is(.cu-room-maintenance,.cu-room-partial-maintenance){--status-bg:var(--maint-bg);--status-accent:var(--maint)}
+
+/* Light tooltip above the tile */
+.cu-ref .cu-room-tooltip,.cu-ref .cu-room-tile.cu-tooltip-left .cu-room-tooltip{left:50%;right:auto;top:auto;bottom:calc(100% + 8px);width:210px;max-width:210px;padding:10px 12px;border-radius:8px;background:var(--card);color:var(--muted);border:1px solid var(--line);box-shadow:0 6px 18px rgba(16,30,34,.12);font-size:.8rem;line-height:1.45;transform:translateX(-50%)}
+.cu-ref .cu-room-tooltip b{display:block;margin:0;color:var(--ink);font-size:.95rem}
+.cu-ref .cu-room-tooltip .cu-availability{display:block;margin:2px 0 4px;padding:0;background:none;border:0;font-weight:600;color:var(--sc)}
+
+/* Type legend */
+.cu-ref .cu-category-legend{margin-top:0;padding-top:12px;border-top:1px solid var(--line);color:var(--muted);font-size:.8rem}
+.cu-ref .cu-room-swatch{border-radius:50%;width:8px;height:8px}
+
+/* Weekly timetable drawer */
+.cu-timetable-modal{inset:0 0 0 auto;width:min(1100px,max(760px,80vw),100%);height:100dvh;margin:0 0 0 auto;border:0;border-radius:0;box-shadow:-8px 0 24px rgba(0,0,0,.08)}
+.cu-timetable-modal::backdrop{background:rgba(16,30,34,.35)}
+.cu-timetable-modal .cu-drawer-head{padding:14px 20px 10px;border-bottom:0}
+.cu-timetable-modal .cu-drawer-head h2{font-size:1.5rem;font-weight:800;color:var(--ink)}
+.cu-timetable-modal .cu-drawer-head p{margin:4px 0 0;color:var(--muted);font-size:.95rem}
+.cu-timetable-modal.cu-booking-open .cu-drawer-head{display:none}
+body:has(.cu-popup-page.cu-booking-open) .swal2-container.swal2-backdrop-show{
+  background:rgb(20 54 48 / 32%);
+  backdrop-filter:blur(5px);
+}
+.classroom-workspace .cb-popup-form:not(.cb-revision-form) .cb-grid{gap:8px 14px}
+.classroom-workspace .cb-popup-form:not(.cb-revision-form) label{gap:4px}
+.classroom-workspace .cb-popup-form:not(.cb-revision-form) :is(input,select,textarea){padding:6px 10px}
+.classroom-workspace .cb-popup-form:not(.cb-revision-form) .cb-duration button{padding:6px 12px}
+.classroom-workspace .cb-popup-form:not(.cb-revision-form) .cb-time-range{padding:7px;margin:8px 0}
+/* Weekly timetable inside the drawer (iframe popup page) */
+.cu-popup-page.cu-popup-page{background:var(--card);font-family:"Public Sans","Segoe UI",Arial,sans-serif;color:var(--ink)}
+.cu-popup-page.cu-popup-page .cu-panel .cu-panel-head{padding:6px 20px!important;margin:0!important;min-height:0!important;display:flex;flex-flow:row wrap;align-items:center;justify-content:space-between!important;gap:8px 16px}
+.cu-popup-page .cu-panel-head .cu-timetable-room-meta{margin:0;color:var(--muted)}
+.cu-popup-page.cu-popup-page .cu-panel .cu-panel-head .cu-button{height:32px!important;min-height:0!important;padding:0 12px!important;font-size:.82rem!important}
+.cu-popup-page.cu-popup-page .cu-panel-actions{gap:8px;margin:0 0 0 auto!important}
+.cu-popup-page.cu-popup-page .cu-panel-actions>*,.cu-popup-page.cu-popup-page .cu-panel-actions form{flex:0 0 auto;display:inline-flex;margin:0}
+.cu-popup-page.cu-popup-page .cu-panel .cu-panel-actions a.cu-button,.cu-popup-page.cu-popup-page .cu-panel .cu-panel-actions button{box-sizing:border-box!important;width:auto!important;height:40px!important;min-height:40px!important;max-height:40px!important;padding:0 12px!important;display:inline-flex!important;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font-size:.85rem!important;line-height:1!important;margin:0!important}
+.cu-popup-page .cu-week-nav{padding:4px 20px;background:var(--soft);border-color:var(--line);gap:8px}
+.cu-popup-page .cu-week-nav a{padding:3px 12px;font-size:.8rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-weight:600}
+.cu-popup-page .cu-weekend-bar{padding:4px 20px;background:var(--card);border-color:var(--line);gap:4px 12px;flex-wrap:wrap}
+.cu-popup-page .cu-hours-control{margin-left:auto}
+.cu-popup-page .cu-hours-control select{height:30px;padding:0 8px}
+.cu-popup-page .cu-grid-wrap{padding-top:4px}
+.cu-popup-page .cu-panel{padding-top:0}
+.cu-popup-page .cu-calendar-missing:not([role="alert"]){margin:4px 20px;padding:0}
+.cu-popup-page .cu-grid-wrap{padding:8px 20px 16px;overflow-x:auto}
+.cu-popup-page .cu-grid{border-collapse:separate;border-spacing:3px;font-size:.75rem}
+.cu-popup-page .cu-grid thead th{background:none;border:0;color:var(--muted);font-weight:600;padding:2px}
+.cu-popup-page .cu-grid .cu-day-pill{background:none;color:var(--muted);font-weight:600;font-size:.75rem}
+.cu-popup-page .cu-grid .cu-day-date{background:none;color:var(--muted);font-size:.7rem}
+.cu-popup-page .cu-grid tbody th{background:none;border:0;color:var(--muted);font-weight:600}
+.cu-popup-page .cu-grid td{height:34px;padding:2px;border:0;border-radius:5px;background:var(--soft);text-align:center;font-weight:600}
+.cu-popup-page .cu-grid td:has(> .cu-cell-inner > .cu-slot-available:only-child){background:var(--soft)}
+.cu-popup-page .cu-grid .cu-slot-available:only-child{background:transparent;border:0;color:var(--muted);min-height:34px;border-radius:5px}
+.cu-popup-page .cu-grid .cu-slot-available:only-child:hover{background:var(--brand-50);color:var(--brand)}
+.cu-popup-page .cu-grid .cu-slot-available i{display:none}
+.cu-popup-page .cu-grid .cu-slot-available span{font-size:0}
+.cu-popup-page .cu-grid .cu-slot-available span::before{content:"+";font-size:.8rem}
+.cu-popup-page .cu-grid .cu-slot-booked.cu-category-slot{background:var(--brand-50)!important;color:var(--brand)!important;border:0;border-radius:5px}
+.cu-popup-page .cu-grid .cu-slot-user-booking.cu-category-slot{background:var(--reserved-bg)!important;color:var(--reserved)!important}
+.cu-popup-page .cu-grid .cu-slot-booked .cu-slot-dot,.cu-popup-page .cu-grid .cu-slot-booked .cu-slot-view-hint{display:none}
+.cu-popup-page .cu-grid .cm-maintenance-cell{background:var(--maint-bg)}
+.cu-popup-page .cu-grid-legend{padding:10px 20px 20px;gap:14px;font-size:.8rem;color:var(--muted);background:none;border:0}
+
+@media (max-width:820px){
+  .classroom-design.cu-page.cu-ref{padding:18px 14px 40px}
+  .cu-ref .cu-floor-section{grid-template-columns:1fr;gap:10px}
+  .cu-ref .cu-floor-heading{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .cu-ref .cu-classroom-search{width:100%}
+}

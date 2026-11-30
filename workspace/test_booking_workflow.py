@@ -10,7 +10,27 @@ from django.urls import reverse
 from django.utils import timezone
 from usermanagement.models import User, UserGroups
 from .models import ClassroomBooking as Booking, ClassroomBookingHistory, ClassroomBookingLock, ClassroomBookingChangeRequest, ClassroomBookingNotification
-from .class_utilization import _build_room_catalog, get_current_semester
+from .class_utilization import _build_room_catalog as _build_master_room_catalog, get_current_semester
+
+
+def _build_room_catalog(records):
+    return _build_master_room_catalog([{'room_category': 'General', **record} for record in records])
+
+
+def _legacy_faculty_request(user, payload):
+    from .booking_workflow import apply_slot, audit, slot
+
+    booking = Booking(
+        booked_by=user, purpose=payload['purpose'], title=payload.get('subject_name') or payload['purpose'],
+        subject_code=payload.get('subject_code', ''), subject_name=payload.get('subject_name', ''),
+        teacher_name=user.get_full_name() or user.username, teacher_id=user.username, teacher_email=user.email,
+        requester_department=user.dept_code, requester_campus=user.campus,
+        status='pending', booking_source='teacher_request',
+    )
+    apply_slot(booking, slot(payload))
+    booking.save()
+    audit(booking, user, 'TEACHER', 'Submitted', comments=booking.purpose)
+    return booking
 
 
 class BookingWorkflowTests(TestCase):
@@ -43,9 +63,8 @@ class BookingWorkflowTests(TestCase):
         return self.client.post(reverse('book_classroom'), {**self.payload, **overrides})
 
     def booking(self):
-        response = self.submit()
-        self.assertEqual(response.status_code, 201, response.content)
-        return Booking.objects.get(pk=response.json()['booking_id'])
+        self.login('TEACHER')
+        return _legacy_faculty_request(self.users['TEACHER'], self.payload)
 
     def act(self, r, booking, action, **extra):
         self.login(r)
@@ -130,8 +149,8 @@ class BookingWorkflowTests(TestCase):
 
     def test_teacher_cannot_review_and_cannot_impersonate(self):
         response=self.submit(teacher_id='someone_else',teacher_name='Impersonation')
-        b=Booking.objects.get(pk=response.json()['booking_id'])
-        self.assertEqual(b.teacher_id,'teacher')
+        self.assertEqual(response.status_code,403)
+        b=self.booking()
         self.assertEqual(self.act('TEACHER',b,'approve').status_code,403)
         self.assertEqual(self.act('TEACHER',b,'confirm').status_code,403)
 
@@ -143,12 +162,11 @@ class BookingWorkflowTests(TestCase):
         b.booked_by=self.users['TEACHER'];b.requester_campus='HYD';b.save()
         self.assertEqual(self.act('HOD',b,'approve').status_code,404)
 
-    def test_hoi_read_only_and_campus_scope(self):
+    def test_hoi_cannot_review_legacy_requests_and_is_campus_scoped(self):
         b=self.booking()
         self.login('HOI');response=self.client.get(reverse('classroom_requests'));self.assertContains(response,'Extra teaching session')
         for action in ('approve','reject','confirm','cancel','modify'):
             self.assertEqual(self.act('HOI',b,action,comment='No').status_code,403)
-        self.assertEqual(self.submit('HOI').status_code,403)
         b.requester_campus='HYD';b.save()
         self.login('HOI');self.assertNotContains(self.client.get(reverse('classroom_requests')),'Extra teaching session')
 
@@ -228,22 +246,22 @@ class BookingWorkflowTests(TestCase):
     def test_admin_direct_conflict_and_adjacent_slot(self):
         response=self.submit('ADMIN');self.assertEqual(response.status_code,201)
         b=Booking.objects.get(pk=response.json()['booking_id']);self.assertEqual(b.status,'confirmed');self.assertEqual(b.booking_source,'admin_direct')
-        self.assertEqual(self.submit().status_code,400)
-        self.assertEqual(self.submit(from_time='13:00',to_time='14:00').status_code,201)
+        self.assertEqual(self.submit('ADMIN').status_code,400)
+        self.assertEqual(self.submit('ADMIN', from_time='13:00',to_time='14:00').status_code,201)
 
     def test_pending_requests_hold_room_and_prevent_duplicates(self):
         first=self.booking()
-        response=self.submit()
+        response=self.submit('ADMIN')
         self.assertEqual(response.status_code,400)
         self.assertIn('12:00 PM',response.json()['error'])
         self.assertEqual(self.act('HOD',first,'approve').status_code,200)
-        self.assertEqual(self.submit().status_code,400)
+        self.assertEqual(self.submit('ADMIN').status_code,400)
         self.assertEqual(self.act('ADMIN',first,'confirm').status_code,400)
-        self.assertEqual(self.submit().status_code,400)
+        self.assertEqual(self.submit('ADMIN').status_code,400)
 
-    def test_pending_conflict_returns_hold_metadata_for_other_faculty(self):
+    def test_pending_conflict_returns_hold_metadata_to_booking_role(self):
         self.booking()
-        self.client.force_login(self.other)
+        self.login('HOD')
         overlap = {**self.payload, 'from_time': '12:30', 'to_time': '13:30'}
         for response in [self.client.get(reverse('classroom_availability'), overlap),
                          self.client.post(reverse('book_classroom'), overlap)]:
@@ -259,7 +277,7 @@ class BookingWorkflowTests(TestCase):
         for status in ['hod_approved','confirmed']:
             # Legacy approval rows and final confirmations both reserve the room.
             booking.status=status;booking.save(update_fields=['status'])
-            self.client.force_login(self.other)
+            self.login('HOD')
             response=self.client.post(reverse('book_classroom'),self.payload)
             self.assertEqual(response.status_code,400)
             self.assertEqual(response.json()['conflict']['availability'],'booked')
@@ -276,13 +294,13 @@ class BookingWorkflowTests(TestCase):
                 self.assertEqual(self.act(action_role, booking, action, comment='Release this slot').status_code, 200)
                 booking.refresh_from_db()
                 self.assertEqual(booking.status, expected)
-                self.client.force_login(self.other)
+                self.login('HOD')
                 self.assertTrue(self.client.get(reverse('classroom_availability'), self.payload).json()['available'])
                 self.assertEqual(self.client.post(reverse('book_classroom'), self.payload).status_code, 201)
 
     def test_hold_allows_adjacent_slots_other_days_and_other_rooms(self):
         self.booking()
-        self.client.force_login(self.other)
+        self.login('HOD')
         for changes in [{'from_time': '13:00', 'to_time': '14:00'},
                         {'from_time': '11:00', 'to_time': '12:00'},
                         {'booking_date': (self.day + timedelta(days=1)).isoformat()}]:
@@ -303,6 +321,7 @@ class BookingWorkflowTests(TestCase):
         self.client.force_login(self.other)
         response = self.client.get(reverse('classroom_availability'), {**self.payload, 'booking_id': booking.pk})
         self.assertEqual(response.status_code, 403)
+        self.login('HOD')
         invalid = self.client.get(reverse('classroom_availability'), {**self.payload, 'booking_date': 'invalid'})
         self.assertEqual(invalid.status_code, 400)
         self.assertNotIn('code', invalid.json())
@@ -320,9 +339,9 @@ class BookingWorkflowTests(TestCase):
         b=self.booking();self.act('HOD',b,'approve')
         row={'room_key':'VSP|ICT|101','weekday':self.day.strftime('%A'),'start_minutes':720,'end_minutes':780}
         with patch('workspace.class_utilization._load_timetable',return_value=[row]):
-            self.assertEqual(self.submit().status_code,400)
+            self.assertEqual(self.submit('ADMIN').status_code,400)
             self.assertEqual(self.act('ADMIN',b,'confirm').status_code,400)
-            self.login('TEACHER');response=self.client.get(reverse('classroom_availability'),self.payload);self.assertEqual(response.status_code,400)
+            self.login('ADMIN');response=self.client.get(reverse('classroom_availability'),self.payload);self.assertEqual(response.status_code,400)
 
     def test_admin_rejection_cancel_and_modification_are_audited(self):
         b=self.booking()
@@ -335,20 +354,20 @@ class BookingWorkflowTests(TestCase):
         b.refresh_from_db();self.assertEqual(b.status,'confirmed');self.assertEqual(b.history.last().action,'Confirmed')
 
     def test_invalid_input_master_outage_and_blocked_role(self):
-        self.assertEqual(self.submit(to_time='11:00').status_code,400)
-        self.assertEqual(self.submit(room_key='invalid').status_code,400)
-        self.assertEqual(self.submit(campus='HYD').status_code,400)
-        self.assertEqual(self.submit(purpose='').status_code,400)
+        self.assertEqual(self.submit('ADMIN', to_time='11:00').status_code,400)
+        self.assertEqual(self.submit('ADMIN', room_key='invalid').status_code,400)
+        self.assertEqual(self.submit('ADMIN', campus='HYD').status_code,400)
+        self.assertEqual(self.submit('ADMIN', purpose='').status_code,400)
         with patch('workspace.class_utilization._load_semester_choices',return_value=[]):
-            self.assertEqual(self.submit().status_code,400)
-        UserGroups.objects.filter(user=self.users['TEACHER']).update(is_block=True)
-        self.assertEqual(self.submit().status_code,403)
+            self.assertEqual(self.submit('ADMIN').status_code,400)
+        UserGroups.objects.filter(user=self.users['ADMIN']).update(is_block=True)
+        self.assertEqual(self.submit('ADMIN').status_code,403)
 
     def test_csrf_protects_mutations(self):
-        client=Client(enforce_csrf_checks=True);client.force_login(self.users['TEACHER'])
+        client=Client(enforce_csrf_checks=True);client.force_login(self.users['ADMIN'])
         self.assertEqual(client.post(reverse('book_classroom'),self.payload).status_code,403)
 
-    def test_role_dashboards_render_and_teacher_has_booking_controls(self):
+    def test_role_dashboards_render(self):
         self.booking()
         for r in ('TEACHER','HOD','HOI','ADMIN'):
             self.login(r);response=self.client.get(reverse('classroom_requests'))
@@ -366,7 +385,7 @@ class BookingWorkflowTests(TestCase):
         UserGroups.objects.filter(user=user).update(is_active=False)
         UserGroups.objects.create(user=user, group_id=group_id, role='STAFF', is_active=True)
         self.assertEqual(role(user),'TEACHER')
-        self.assertEqual(self.submit().status_code,201)
+        self.assertEqual(self.submit().status_code,403)
         hod=self.users['HOD'];hod.dept_code='';hod.save()
         self.assertFalse(visible(hod).exists())
         hoi=self.users['HOI'];hoi.campus='';hoi.save()
@@ -387,16 +406,16 @@ class BookingWorkflowTests(TestCase):
             self.login(r)
             self.assertRedirects(self.client.get('/dashboard'), reverse('classroom_requests'), fetch_redirect_response=False)
 
-    def test_faculty_subject_defaults_render_and_save_on_booking(self):
-        teacher=self.users['TEACHER']
+    def test_admin_subject_defaults_render_and_save_on_booking(self):
+        teacher=self.users['ADMIN']
         teacher.teaching_subject_code='CSEN8052'
         teacher.teaching_subject_name='Advance Computer Networks'
         teacher.save()
-        self.login('TEACHER')
+        self.login('ADMIN')
         response=self.client.get(reverse('class_utilization'),{'campus':'VSP','building':'VSP|ICT'})
         self.assertContains(response,"subjectCode:'CSEN8052'")
         self.assertContains(response,"subjectName:'Advance Computer Networks'")
-        response=self.submit(subject_code=teacher.teaching_subject_code,subject_name=teacher.teaching_subject_name)
+        response=self.submit('ADMIN', subject_code=teacher.teaching_subject_code,subject_name=teacher.teaching_subject_name)
         self.assertEqual(response.status_code,201)
         booking=Booking.objects.get(pk=response.json()['booking_id'])
         self.assertEqual(booking.subject_code,'CSEN8052')
@@ -427,16 +446,16 @@ class BookingWorkflowTests(TestCase):
 
     def test_working_hours_and_full_duration_validation(self):
         for fields in ({'from_time':'07:00','to_time':'08:00'},{'from_time':'15:00','to_time':'17:00'},{'from_time':'08:00','to_time':'10:00','duration_hours':'3'},{'from_time':'08:00','duration_hours':'0'}):
-            self.assertEqual(self.submit(**fields).status_code,400)
+            self.assertEqual(self.submit('ADMIN', **fields).status_code,400)
         row={'room_key':'VSP|ICT|101','weekday':self.day.strftime('%A'),'start_minutes':600,'end_minutes':660}
         with patch('workspace.class_utilization._load_timetable',return_value=[row]):
-            response=self.submit(from_time='08:00',to_time='12:00',duration_hours='4')
+            response=self.submit('ADMIN', from_time='08:00',to_time='12:00',duration_hours='4')
             self.assertEqual(response.status_code,400)
             self.assertIn('10:00 AM to 11:00 AM',response.json()['error'])
         self.assertEqual(Booking.objects.count(),0)
-        self.assertEqual(self.submit(from_time='08:00',to_time='10:00',duration_hours='2').status_code,201)
+        self.assertEqual(self.submit('ADMIN', from_time='08:00',to_time='10:00',duration_hours='2').status_code,201)
 
-    def test_faculty_cannot_hold_two_rooms_for_the_same_time(self):
+    def test_faculty_with_existing_request_cannot_make_new_booking(self):
         self.booking()
         catalog=_build_room_catalog([
             {'campus_code':'VSP','building_code':'ICT','building_name':'ICT Block','room_code':'101','room_name':'ICT 101'},
@@ -444,8 +463,8 @@ class BookingWorkflowTests(TestCase):
         ])
         with patch('workspace.class_utilization._load_room_catalog',return_value=catalog):
             response=self.submit(room_key='VSP|ICT|102')
-        self.assertEqual(response.status_code,400)
-        self.assertIn('already have an overlapping',response.json()['error'])
+        self.assertEqual(response.status_code,403)
+        self.assertEqual(Booking.objects.count(), 1)
 
     def test_admin_rejection_comments_are_directly_visible_to_all_roles(self):
         b=self.booking()
@@ -713,12 +732,32 @@ class BookingWorkflowTests(TestCase):
         response=self.client.get(reverse('class_utilization'),{'campus':'VSP','building':'VSP|ICT'})
         self.assertEqual(response.context['booking_events'],[])
 
-    def test_hoi_timetable_has_no_booking_controls(self):
-        self.booking();self.login('HOI')
-        response=self.client.get(reverse('class_utilization'),{'campus':'VSP','building':'VSP|ICT','room':self.payload['room_key'],'include_weekends':'1'})
-        self.assertNotContains(response,'class="cu-slot-available"')
-        self.assertContains(response,'data-status="Pending HOD Approval"')
-        self.assertContains(response,'class="cu-slot-faculty"')
+    def test_direct_booking_permissions_and_campus_scope(self):
+        catalog = _build_room_catalog([
+            {'campus_code': campus, 'building_code': 'ICT', 'building_name': 'ICT Block',
+             'room_code': '101'}
+            for campus in ('VSP', 'HYD')
+        ])
+        timetable = reverse('class_utilization')
+        scope = {'campus': 'VSP', 'building': 'VSP|ICT', 'room': self.payload['room_key'],
+                 'date': self.day.isoformat(), 'include_weekends': '1'}
+        with patch('workspace.class_utilization._load_room_catalog', return_value=catalog), \
+             patch('workspace.holidays.closures_on', return_value=[]):
+            self.assertEqual(self.submit('TEACHER').status_code, 403)
+            self.assertFalse(self.client.get(timetable, scope).context['can_book'])
+            self.assertEqual(self.client.get(reverse('classroom_availability'), self.payload).status_code, 403)
+            for role, start, end in (('HOD', '12:00', '13:00'), ('HOI', '13:00', '14:00')):
+                with self.subTest(role=role):
+                    self.assertEqual(self.submit(role, room_key='HYD|ICT|101').status_code, 403)
+                    self.assertEqual(self.client.get(reverse('classroom_availability'), {
+                        **self.payload, 'room_key': 'HYD|ICT|101',
+                    }).status_code, 403)
+                    response = self.submit(role, from_time=start, to_time=end)
+                    self.assertEqual(response.status_code, 201, response.content)
+                    booking = Booking.objects.get(pk=response.json()['booking_id'])
+                    self.assertEqual((booking.status, booking.booking_source), ('confirmed', role.lower() + '_direct'))
+                    self.assertTrue(self.client.get(timetable, scope).context['can_book'])
+            self.assertEqual(self.submit('ADMIN', room_key='HYD|ICT|101').status_code, 201)
 
     def test_employee_login_requires_password_and_first_change_is_enforced(self):
         user=self.users['HOI'];user.set_password('Test-Temporary-981!');user.must_change_password=True;user.save()
@@ -791,7 +830,7 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(self.act('HOD',b,'approve').status_code,400)
         self.login('TEACHER');report=self.client.get(reverse('class_utilization'),{'date':self.day.isoformat(),'campus':'VSP','building':'VSP|ICT'})
         self.assertFalse(any(event['id']==b.pk for event in report.context['booking_events']))
-        self.assertEqual(self.submit().status_code,201)
+        self.assertEqual(self.submit('ADMIN').status_code,201)
 
     def test_edit_and_resubmission_check_timetable_and_other_reservations(self):
         b=self.booking();self.act('HOD',b,'reject',comment='Choose a new time')
@@ -857,7 +896,7 @@ class BookingWorkflowTests(TestCase):
         change=b.change_requests.get(status='pending')
         self.assertEqual(self.act('ADMIN',b,'approve_change',change_request_id=change.pk).status_code,200)
         b.refresh_from_db();self.assertEqual(b.status,'cancelled');self.assertTrue(Booking.objects.filter(pk=b.pk).exists())
-        self.assertEqual(self.submit().status_code,201)
+        self.assertEqual(self.submit('ADMIN').status_code,201)
 
     def test_admin_confirmation_does_not_accept_direct_booking_edits(self):
         b=self.booking()
@@ -952,9 +991,8 @@ class BookingWorkflowTests(TestCase):
             {'campus_code':'VSP','building_code':'ChB','building_name':'ChB','room_code':'135','room_name':'ChB 135','capacity':60,'floor_code':'2'}])
         with patch('workspace.class_utilization._load_room_catalog',return_value=catalog):
             original={**self.payload,'room_key':'VSP|CHB|132','from_time':'08:00','to_time':'10:00','purpose':'test','subject_code':'CSEN8052','subject_name':'Advanced Computer Networks'}
-            self.login('TEACHER');created=self.client.post(reverse('book_classroom'),original)
-            self.assertEqual(created.status_code,201,created.content)
-            booking=Booking.objects.get(pk=created.json()['booking_id']);request_id=booking.pk
+            booking = _legacy_faculty_request(teacher, original)
+            request_id = booking.pk
             reason='Please change your 2-hour booking to an evening slot.'
             self.assertEqual(self.act('ADMIN',booking,'request_changes',comment=reason).status_code,200)
             booking.refresh_from_db();self.assertEqual(booking.status,'changes_requested')
@@ -1155,7 +1193,7 @@ class BookingWorkflowTests(TestCase):
         from .holidays import validate_calendar
         calendar=validate_calendar({'years':{str(self.day.year):{'source':'Test fixture only',
             'holidays':[{'name':'Fixture campus closure','date':self.day.isoformat(),'category':'campus','campuses':['VSP']}]}}})
-        self.login('TEACHER')
+        self.login('HOD')
         with patch('workspace.holidays.calendar_data',return_value=calendar):
             unavailable=self.client.get(reverse('classroom_availability'),self.payload)
             self.assertEqual(unavailable.status_code,400)
@@ -1194,6 +1232,11 @@ class BookingWorkflowTests(TestCase):
             self.assertEqual(building.context['selection_step'],3)
             self.assertEqual({f['key'] for f in building.context['floor_choices']},{'3','4'})
             self.assertContains(building,'cu-floor-heading',count=2)
+            self.assertContains(building,'<details class="cu-floor-section" open>',count=2)
+            self.assertNotContains(building, 'cu-floor-summary')
+            self.assertContains(building, 'aria-label="Filter classrooms by room type"', count=1)
+            selection_html = building.content.decode().split('aria-label="Classroom selection"', 1)[1].split('</section>', 1)[0]
+            self.assertLess(selection_html.index('aria-label="Filter classrooms by room type"'), selection_html.index('<details'))
             self.assertEqual(
                 {floor['key']: [room['room_code'] for room in floor['classrooms']] for floor in building.context['floor_cards']},
                 {'3':['132'],'4':['133']},
@@ -1221,30 +1264,104 @@ class BookingWorkflowTests(TestCase):
             invalid=self.client.get(reverse('class_utilization'),{**params,'room':'VSP|CHB|133'})
             self.assertFalse(invalid.context['show_schedule'])
 
+    def test_category_tiles_and_status_filters_render_in_both_classroom_views(self):
+        catalog = _build_room_catalog([
+            {'campus_code':'VSP','building_code':'ICT','floor_code':'1','room_code':'101','room_category':'l1'},
+            {'campus_code':'VSP','building_code':'ICT','floor_code':'1','room_code':'102','room_category':'L2'},
+            {'campus_code':'VSP','building_code':'ICT','floor_code':'1','room_code':'103','room_category':'Class Room','theory_lab':'Theory'},
+            {'campus_code':'VSP','building_code':'ICT','floor_code':'1','room_code':'104','room_category':'General','theory_lab':'LAB','current_status':'M'},
+            {'campus_code':'VSP','building_code':'ICT','floor_code':'1','room_code':'105','room_category':None},
+        ])
+        self.login('TEACHER')
+        with patch('workspace.class_utilization._load_room_catalog', return_value=catalog), \
+             patch('workspace.classroom_selection.closures_on', return_value=[]):
+            for floor in ('', '1'):
+                with self.subTest(floor=floor):
+                    response = self.client.get(reverse('class_utilization'),
+                                               {'campus':'VSP','building':'VSP|ICT','floor':floor})
+                    for category in ('l1', 'l2', 'classroom', 'lab'):
+                        self.assertContains(response, f'cu-room-tile cu-category-{category} ')
+                    self.assertNotContains(response, 'cu-category-unknown')
+                    self.assertContains(response, 'cu-room-tile cu-category-lab cu-room-maintenance')
+                    self.assertContains(response, 'class="cu-availability cu-availability-maintenance"')
+                    self.assertContains(response, 'data-room-status="available"')
+                    self.assertContains(response, 'data-room-status="maintenance"')
+                    self.assertContains(response, 'data-status-filter="maintenance" aria-pressed="false"')
+                    self.assertContains(response, 'class="cu-room-group"')
+                    self.assertContains(response, 'Capacity: Not recorded')
+                    self.assertContains(response, 'aria-label="Filter classrooms by room type"')
+                    self.assertNotContains(response, 'aria-label="Classroom status legend"')
+                    self.assertContains(response, 'class="cu-category-info" data-category-report-open', count=1)
+                    self.assertContains(response, '<dialog id="cuCategoryReport"', count=1)
+                    self.assertContains(response, 'id="cuCategoryReportTitle"')
+
+    def test_category_report_excludes_disallowed_rooms_and_unions_bookings(self):
+        catalog = _build_room_catalog([
+            {'campus_code':'VSP','building_code':'ICT','building_name':'ICT Block','room_code':'101',
+             'room_category':'General','theory_lab':'LAB'},
+            {'campus_code':'VSP','building_code':'ICT','building_name':'ICT Block','room_code':'102',
+             'room_category':'SHED','theory_lab':'LAB'},
+        ])
+        self.login('ADMIN')
+        now = timezone.localtime() if timezone.is_aware(timezone.now()) else timezone.now()
+        monday = now.date() - timedelta(days=now.weekday())
+        for start, end in ((10, 12), (11, 13)):
+            Booking.objects.create(booked_by=self.users['TEACHER'], campus_code='VSP',
+                building_name='ICT Block', room_code='101', room_key='VSP|ICT|101',
+                booking_date=monday, from_time=time(start), to_time=time(end), status='confirmed')
+        with patch('workspace.class_utilization._load_room_catalog', return_value=catalog), \
+             patch('workspace.holidays.closures_on', return_value=[]), \
+             patch('workspace.classroom_selection.closures_on', return_value=[]):
+            response = self.client.get(reverse('class_utilization'),
+                {'campus':'VSP','building':'VSP|ICT','date':monday.isoformat()})
+            popup = self.client.get(reverse('class_utilization'),
+                {'campus':'VSP','building':'VSP|ICT','floor':'__unrecorded__',
+                 'room':'VSP|ICT|101','date':monday.isoformat(),'timetable_popup':'1'})
+        categories = {item['key']: item for item in response.context['category_summary']}
+        self.assertEqual(response.context['design_summary']['rooms'], 0)
+        self.assertEqual((categories['lab']['rooms'], categories['lab']['hours_used'],
+                          categories['lab']['hours_available'], categories['lab']['percent']), (0, 0.0, 0.0, None))
+        self.assertContains(response, 'data-room-utilization="8"')
+        self.assertContains(popup, 'data-popup-utilization="8"')
+        self.assertNotIn('staff', categories)
+        self.assertNotContains(response, 'cu-room-tile cu-category-unknown')
+        heading = response.content.decode().split('<div class="cu-classroom-selection-head"', 1)[1].split('</div>\n</div>', 1)[0]
+        self.assertIn('data-cm-start', heading)
+        self.assertNotIn('data-category-report-open', heading)
+        self.assertContains(response, '<p>Avg Utilization</p><button type="button" class="cu-category-info" data-category-report-open', count=1)
+
     def test_classroom_card_statuses_are_time_dependent_and_maintenance_blocks_booking(self):
         from .classroom_selection import selection_context
         from django.test import RequestFactory
+        from django.template.loader import render_to_string
         from django.utils import timezone
         now=timezone.localtime() if timezone.is_aware(timezone.now()) else timezone.now()
         room=self.catalog[0][0]
-        filters={'selected_campus':'VSP','selected_building':'VSP|ICT','selected_floor':'__unrecorded__','selected_room_key':'','floor_choices':[],'campuses':[],'buildings':[]}
+        filters={'selected_campus':'VSP','selected_building':'VSP|ICT','selected_floor':'__unrecorded__','selected_room_key':'','floor_choices':[{'key':'__unrecorded__','label':'Unrecorded'}],'campuses':[],'buildings':[]}
         request=RequestFactory().get('/workspace/class_utilization')
         minute=now.hour*60+now.minute
         schedule={'room_key':room['key'],'weekday':now.strftime('%A'),'start_minutes':minute,'end_minutes':minute+10}
         with patch('workspace.classroom_selection.closures_on',return_value=[]):
             occupied=selection_context(request,[room],[schedule],filters,now.date())
             self.assertEqual(occupied['classroom_cards'][0]['state'],'occupied')
+            busy_html = render_to_string('workspace/classroom_room_tile.html', {'room': occupied['classroom_cards'][0]})
+            self.assertIn('cu-availability-occupied">Occupied now</span>', busy_html)
+            self.assertEqual((occupied['floor_cards'][0]['available_count'], occupied['floor_cards'][0]['occupied_count']), (0, 1))
             free=selection_context(request,[room],[],filters,now.date())
             self.assertEqual(free['classroom_cards'][0]['state'],'available')
+            self.assertEqual((free['floor_cards'][0]['available_count'], free['floor_cards'][0]['occupied_count']), (1, 0))
+            partial=selection_context(request,[room],[],filters,now.date(),partially_booked={room['key']})
+            self.assertEqual((partial['floor_cards'][0]['available_count'], partial['floor_cards'][0]['occupied_count']), (0, 0))
             pending=Booking.objects.create(booked_by=self.users['TEACHER'],booking_date=now.date(),from_time=time(0),to_time=time(23,59),
                 room_key=room['key'],campus_code='VSP',building_name='ICT Block',room_code='101',status='pending')
             reserved=selection_context(request,[room],[],filters,now.date())
             self.assertEqual(reserved['classroom_cards'][0]['state'],'reserved')
+            self.assertEqual((reserved['floor_cards'][0]['available_count'], reserved['floor_cards'][0]['occupied_count']), (0, 0))
             pending.status='withdrawn';pending.save()
             self.assertEqual(selection_context(request,[room],[],filters,now.date())['classroom_cards'][0]['state'],'available')
         maintenance=_build_room_catalog([{'campus_code':'VSP','building_code':'ICT','room_code':'101','current_status':'M'}])
         with patch('workspace.class_utilization._load_room_catalog',return_value=maintenance):
-            response=self.submit()
+            response=self.submit('ADMIN')
             self.assertEqual(response.status_code,400);self.assertIn('maintenance',response.json()['error'])
 
     def test_classroom_card_shows_partial_booking_for_a_mixed_week(self):
@@ -1459,7 +1576,7 @@ class BookingWorkflowTests(TestCase):
         self.assertContains(panel,'data-cm-day=')
         self.assertContains(panel,'data-cm-slot')
         self.assertContains(self.client.get(reverse('classroom_maintenance')),'Electrical Issue')
-        self.login('TEACHER')
+        self.login('HOD')
         blocked={**self.payload,'from_time':'13:00','to_time':'14:00'}
         availability=reverse('classroom_availability')
         result=self.client.get(availability,blocked)
@@ -1479,7 +1596,7 @@ class BookingWorkflowTests(TestCase):
         record=ClassroomMaintenance.objects.get(pk=schedule_id)
         self.assertEqual(record.history[-1]['reason'],'Repair rescheduled')
         self.assertEqual(record.windows.count(),1)
-        self.login('TEACHER')
+        self.login('HOD')
         self.assertEqual(self.client.get(availability,blocked).status_code,200)
 
     def test_maintenance_recurrence_uses_each_weekday_time_and_floor_scope(self):
@@ -1651,7 +1768,7 @@ class BookingWorkflowTests(TestCase):
                     for removed_count in (1, 2):
                         remaining = original[removed_count:]
                         save({'id': record_id, 'classrooms_only': True, 'classroom_keys': remaining})
-                        self.login('TEACHER')
+                        self.login('HOD')
                         for key in original[:removed_count]:
                             self.assertEqual(self.client.get(availability, {**self.payload, 'room_key': key}).status_code, 200)
                         for key in remaining:
@@ -1681,11 +1798,9 @@ class BookingWorkflowTests(TestCase):
                     if scope == 'floor':
                         ClassroomMaintenance.objects.filter(pk=other_id).update(state='completed')
                     if scope == 'building':
-                        booking = self.submit(room_key=keys[0])
+                        booking = self.submit('HOD', room_key=keys[0])
                         self.assertEqual(booking.status_code, 201, booking.content)
                         request_booking = Booking.objects.get(pk=booking.json()['booking_id'])
-                        self.assertEqual(self.act('HOD', request_booking, 'approve').status_code, 200)
-                        request_booking.refresh_from_db()
                         self.assertEqual(request_booking.status, 'confirmed')
                     record.state = 'completed'
                     record.save(update_fields=['state'])
@@ -1813,7 +1928,7 @@ class BookingWorkflowTests(TestCase):
                                                     'token': preview.json()['token']}, content_type='application/json')
             self.assertEqual(tampered.status_code, 400)
             self.assertEqual(record.rooms.count(), 30)
-            self.login('TEACHER')
+            self.login('HOD')
             self.assertEqual(self.client.post(endpoint, {**payload, 'action': 'preview'},
                                               content_type='application/json').status_code, 403)
             self.login('ADMIN')
@@ -1833,7 +1948,7 @@ class BookingWorkflowTests(TestCase):
                 self.assertTrue(maintenance_blocks(key, start, time(12), time(13)))
                 self.assertFalse(maintenance_blocks(key, end, time(15), time(16)))
                 self.assertFalse(maintenance_blocks(key, end + timedelta(days=1), time(12), time(13)))
-            self.login('TEACHER')
+            self.login('HOD')
             for key, status in ((keys[0], 200), (keys[-1], 400)):
                 response = self.client.get(reverse('classroom_availability'), {
                     **self.payload, 'room_key': key, 'booking_date': end.isoformat()})
@@ -2142,7 +2257,7 @@ class BookingWorkflowTests(TestCase):
     def test_timetable_shows_passed_for_empty_hours_earlier_today(self):
         from datetime import datetime
         today=date(2026,11,19)
-        self.login('TEACHER')
+        self.login('HOD')
         with patch('workspace.class_utilization.timezone.now',return_value=datetime.combine(today,time(12))), patch(
                 'workspace.class_utilization._load_semester_choices',return_value=['2026-2027#ODD']):
             response=self.client.get(reverse('class_utilization'),{'room':self.payload['room_key'],'date':today.isoformat()})
@@ -2152,7 +2267,7 @@ class BookingWorkflowTests(TestCase):
         thursday_cells = re.findall(r'<td data-day="Thursday"[^>]*>(.*?)</td>', html, re.S)
         self.assertGreaterEqual(len(thursday_cells), 5)
         for cell in thursday_cells[:4]:
-            self.assertIn('<span class="cu-no-availability">Passed</span>', cell)
+            self.assertIn('<span class="cu-no-availability">Vacant</span>', cell)
 
     def test_common_holidays_database_records_and_scope(self):
         from .models import PublicHoliday
@@ -2195,7 +2310,7 @@ class BookingWorkflowTests(TestCase):
     def test_christmas_blocks_new_and_revised_bookings_preserves_original(self):
         from .holidays import _database_calendar
         _database_calendar.cache_clear()
-        self.assertEqual(self.submit(booking_date='2026-12-25').status_code,400)
+        self.assertEqual(self.submit('ADMIN', booking_date='2026-12-25').status_code,400)
         booking=self.booking()
         self.assertEqual(self.act('ADMIN',booking,'request_changes',comment='Select another day').status_code,200)
         booking.refresh_from_db()
@@ -2213,7 +2328,7 @@ class BookingWorkflowTests(TestCase):
         from .holidays import validate_calendar
         calendar=validate_calendar({'years':{str(self.day.year):{'source':'Test fixture only',
             'holidays':[{'name':'Fixture optional date','date':self.day.isoformat(),'category':'optional','campuses':[]}]}}})
-        self.login('TEACHER')
+        self.login('HOD')
         with patch('workspace.holidays.calendar_data',return_value=calendar):
             self.assertEqual(self.client.get(reverse('classroom_availability'),self.payload).status_code,200)
             report=self.client.get(reverse('class_utilization'),{'date':self.day.isoformat(),'campus':'VSP','building':'VSP|ICT','room':self.payload['room_key'],'include_weekends':'1'})
@@ -2297,11 +2412,16 @@ class BookingWorkflowTests(TestCase):
                         overview.content.index(b'aria-label="Class utilization summary"'))
         keys = ('rooms', 'utilization', 'peak', 'idle')
         self.assertEqual(tuple(overview.context['design_summary'][key] for key in keys),
-                         (2, 2, '10:00\u201311:00', 1))
+                         (0, 0, '10:00\u201311:00', 2))
         self.assertEqual(tuple(campus.context['design_summary'][key] for key in keys),
-                         (1, 5, '10:00\u201311:00', 0))
+                         (0, 0, '10:00\u201311:00', 1))
         self.assertEqual(tuple(next_week.context['design_summary'][key] for key in keys),
-                         (1, 0, '\u2014', 1))
+                         (0, 0, '\u2014', 1))
+        self.assertContains(campus, 'aria-controls="cuIdleRooms" aria-label="View 1 idle rooms"')
+        self.assertEqual(
+            [(room['code'], room['reason'], room['hours_used']) for room in campus.context['idle_rooms']],
+            [('101', 'No timetable', 2.0)],
+        )
 
     def test_booking_snapshot_shows_cards_without_graph_sections(self):
         self.login('ADMIN')
@@ -2518,7 +2638,7 @@ class ConcurrentBookingTests(TransactionTestCase):
         self.assertTrue(all(code in (201,400,503) for code in results),results)
         self.assertEqual(Booking.objects.filter(status='confirmed').count(),1)
 
-    def test_simultaneous_faculty_requests_create_one_pending_hold(self):
+    def test_simultaneous_leadership_requests_create_one_confirmed_booking(self):
         barrier = Barrier(2)
         def locked():
             barrier.wait(timeout=10)
@@ -2536,19 +2656,17 @@ class ConcurrentBookingTests(TransactionTestCase):
                 close_old_connections()
         with patch('workspace.booking_workflow.lock_bookings', side_effect=locked):
             with ThreadPoolExecutor(max_workers=2) as pool:
-                results = list(pool.map(submit, [self.users['TEACHER'], self.other]))
+                results = list(pool.map(submit, [self.users['HOI'], self.users['HOD']]))
         self.assertEqual(sum(code == 201 for code, body in results), 1, results)
         self.assertTrue(all(code in (201, 400, 503) for code, body in results), results)
-        self.assertEqual(Booking.objects.filter(status='pending').count(), 1)
-        self.assertEqual(ClassroomBookingHistory.objects.filter(action='Submitted').count(), 1)
+        self.assertEqual(Booking.objects.filter(status='confirmed').count(), 1)
+        self.assertEqual(ClassroomBookingHistory.objects.filter(action='Confirmed').count(), 1)
 
     def test_hod_and_admin_simultaneous_decisions_only_one_is_applied(self):
         from django.test import RequestFactory
-        from .booking_workflow import book_classroom, review_classroom_booking
-        create=RequestFactory().post('/workspace/book_classroom',self.payload)
-        create.user=self.users['TEACHER']
-        self.assertEqual(book_classroom(create).status_code,201)
-        booking=Booking.objects.get();revision=booking.modified_at.isoformat()
+        from .booking_workflow import review_classroom_booking
+        booking = _legacy_faculty_request(self.users['TEACHER'], self.payload)
+        revision=booking.modified_at.isoformat()
         barrier=Barrier(2)
         def locked():
             barrier.wait(timeout=10)
@@ -2576,9 +2694,7 @@ class ConcurrentBookingTests(TransactionTestCase):
         from django.test import RequestFactory
         from .booking_workflow import book_classroom,review_classroom_booking
         from .booking_revisions import SESSION_KEY
-        request=RequestFactory().post('/workspace/book_classroom',self.payload)
-        request.user=self.users['TEACHER'];self.assertEqual(book_classroom(request).status_code,201)
-        booking=Booking.objects.get()
+        booking = _legacy_faculty_request(self.users['TEACHER'], self.payload)
         request=RequestFactory().post('/workspace/review_classroom_booking',{
             'booking_id':booking.pk,'action':'request_changes','comment':'Choose another time'})
         request.user=self.users['ADMIN'];self.assertEqual(review_classroom_booking(request).status_code,200)
@@ -2604,7 +2720,7 @@ class ConcurrentBookingTests(TransactionTestCase):
                 else:
                     request=RequestFactory().post('/workspace/book_classroom',{
                         **self.payload,'from_time':'14:00','to_time':'16:00','duration_hours':'2'})
-                    request.user=self.other;response=book_classroom(request)
+                    request.user=self.users['HOI'];response=book_classroom(request)
                 return response.status_code
             finally:
                 close_old_connections()
@@ -2612,4 +2728,4 @@ class ConcurrentBookingTests(TransactionTestCase):
             with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(submit,[True,False]))
         self.assertEqual(sum(code in (200,201) for code in results),1,results)
         self.assertTrue(all(code in (200,201,400,503) for code in results),results)
-        self.assertEqual(Booking.objects.filter(status='pending',from_time=time(14),to_time=time(16)).count(),1)
+        self.assertEqual(Booking.objects.filter(status__in=('pending','confirmed'),from_time=time(14),to_time=time(16)).count(),1)

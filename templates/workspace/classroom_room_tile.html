@@ -1,0 +1,13 @@
+<a class="cu-room-tile cu-category-{{ room.category_key }} cu-room-{{ room.state }}" href="{{ room.url }}" data-timetable-room data-classroom-match="{{ room.room_name }} {{ room.room_code }} {{ room.display_code }} {{ room.category_label }}" data-room-status="{{ room.state }}" data-room-type="{{ room.category_key }}" data-room-text="{{ room.room_name }} {{ room.category_label }}" data-room-label="{{ room.display_code }}" data-room-location="{{ room.building }} &middot; Floor {{ room.floor_label }}" data-room-state="{{ room.state_label }}" data-room-capacity="{{ room.capacity|default_if_none:'Not recorded' }}" data-room-utilization="{{ room.weekly_utilization|default_if_none:'Not available' }}" aria-label="Room {{ room.display_code }}, {{ room.category_label }}, {{ room.state_label }}" aria-haspopup="dialog"{% if booking_role == 'ADMIN' %} data-cm-card="{{ room.key }}"{% endif %}>
+    <span class="cu-room-category-dot" aria-hidden="true"></span>
+    <strong>{{ room.tile_label|default:room.display_code }}</strong>
+    <span class="cu-room-tooltip" role="tooltip">
+        <b>Room {{ room.room_name }}</b>
+        <span class="cu-availability cu-availability-{{ room.state }}">{{ room.state_label }}</span>
+        <span>{{ room.building }}</span>
+        <span>Floor {{ room.floor_label }}</span>
+        <span>{{ room.category_label }}{% if room.category_key != 'sports' %} &middot; {{ room.room_type_label }}{% endif %}</span>
+        <span>Capacity: {{ room.capacity|default_if_none:'Not recorded' }}</span>
+        {% if room.maintenance_hint %}<span>{{ room.maintenance_hint }}</span>{% endif %}
+    </span>
+</a>

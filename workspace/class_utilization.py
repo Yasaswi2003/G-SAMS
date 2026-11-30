@@ -142,6 +142,51 @@ def _room_category(record):
     return "unknown", "Other"
 
 
+REPORT_CATEGORIES = (
+    ("classroom", "Class Room", "#E3F2FD"),
+    ("general", "General", "#E8F5E9"),
+    ("l1", "L1", "#F3E5F5"),
+    ("l2", "L2", "#E8EAF6"),
+    ("lab", "Labs", "#FFF3E0"),
+    ("psychology", "Psychology Lab", "#FCE4EC"),
+    ("interview", "Interview Rooms", "#FFFDE7"),
+    ("meditation", "Meditation hall", "#E0F7FA"),
+    ("hall", "Seminar Hall / Hall", "#FBE9E7"),
+    ("staff", "Staff Room", "#F5F5DC"),
+)
+
+# Categories counted in the "Total Classrooms" summary card.
+TOTAL_CLASSROOM_CATEGORIES = {"classroom", "general", "l1", "l2", "lab"}
+RESTROOM_CATEGORIES = {
+    "ladies_restroom": "Ladies’ restroom",
+    "gents_restroom": "Gents’ restroom",
+}
+
+
+def _report_room_category(record):
+    category = _normalise(record.get("room_category"))
+    keys = {
+        "CLASS ROOM": "classroom", "CLASSROOM": "classroom", "GENERAL": "general",
+        "L1": "l1", "L2": "l2", "LAB": "lab", "LABS": "lab", "LABORATORY": "lab",
+        "PSYCHOLOGY LAB": "psychology", "INTERVIEW ROOMS": "interview",
+        "MEDITATION HALL": "meditation", "HALL": "hall",
+        "SEMINAR HALL (GANDHI SABHA)": "hall",
+        "STAFF ROOM": "staff", "RESEARCH SCHOLAR ROOM": "research",
+        "LADIES TOILET": "ladies_restroom", "LADIES RESTROOM": "ladies_restroom",
+        "GENTS TOILET": "gents_restroom", "GENTS RESTROOM": "gents_restroom",
+    }
+    key = keys.get(category)
+    if key == "general":
+        descriptors = [_normalise(record.get(field)) for field in ("theory_lab", "room_type", "room_name")]
+        if any(re.search(r"\b(?:LAB|LABORATORY|LABORATORIES)\b", value) for value in descriptors):
+            return "lab"
+        if any(value == "INTERVIEW ROOMS" for value in descriptors):
+            return "interview"
+        if any(value in {"HALL", "SEMINAR HALL (GANDHI SABHA)"} for value in descriptors):
+            return "hall"
+    return key
+
+
 def _room_quality(room):
     return (
         bool(room["building_code"])
@@ -155,6 +200,8 @@ def _room_quality(room):
 def _build_room_catalog(records):
     room_by_key = {}
     aliases = defaultdict(set)
+    report_candidates = {}
+    report_excluded = set()
     for record in records:
         campus = str(record.get("campus_code") or "").strip()
         building_code = str(record.get("building_code") or "").strip()
@@ -184,6 +231,13 @@ def _build_room_catalog(records):
             "floor_code": str(record.get("floor_code") or "").strip(),
             "maintenance": any(str(record.get(field) or "").strip().upper() in {"M", "MAINTENANCE"} for field in ("room_status", "current_status")),
         }
+        report_category = _report_room_category(record)
+        if not report_category:
+            report_excluded.add(key)
+        if report_category and (
+            key not in report_candidates or _room_quality(room) > report_candidates[key][0]
+        ):
+            report_candidates[key] = (_room_quality(room), report_category)
 
         existing = room_by_key.get(key)
         if existing is None:
@@ -206,6 +260,8 @@ def _build_room_catalog(records):
             if alias:
                 aliases[(_normalise(campus), _normalise(alias))].add(key)
 
+    for key, room in room_by_key.items():
+        room["report_category_key"] = None if key in report_excluded else report_candidates.get(key, (0, None))[1]
     rooms = sorted(
         room_by_key.values(),
         key=lambda room: (room["campus"], room["building"], room["room_name"], room["room_code"]),
@@ -614,6 +670,16 @@ def class_utilization(request):
         rooms, room_by_key, room_aliases = [], {}, {}
         data_errors.append("The room master could not be loaded from the GITAM database.")
 
+    master_room_by_key, master_room_aliases = room_by_key, room_aliases
+    category_info = {key: (label, color) for key, label, color in REPORT_CATEGORIES}
+    rooms = [
+        {**room, "category_key": room["report_category_key"],
+         "category_label": category_info[room["report_category_key"]][0]}
+        for room in rooms if room.get("report_category_key") in category_info
+    ]
+    room_by_key = {room["key"]: room for room in rooms}
+    room_aliases = {alias: keys & room_by_key.keys() for alias, keys in room_aliases.items()}
+
     if active_role == 'HOI':
         rooms = [room for room in rooms if _normalise(room['campus']) == _normalise(request.user.campus)]
         room_by_key = {room['key']:room for room in rooms}
@@ -675,7 +741,14 @@ def class_utilization(request):
         now = timezone.localtime(now)
     today = now.date()
     current_minutes = _minutes(now.time())
-    reference_day = selected_date or today
+    selected_period = request.GET.get("period", "")
+    week_offsets = {"past": -7, "current": 0, "next": 7}
+    if selected_period not in week_offsets:
+        selected_period = ""
+    period_date = today
+    if selected_period in {"past", "next"}:
+        period_date += timedelta(days=week_offsets[selected_period] - today.weekday())
+    reference_day = selected_date or period_date
     week_start = reference_day - timedelta(days=reference_day.weekday())
     week_end = week_start + timedelta(days=6)
     from .holidays import closures_on, day_annotations, year_available
@@ -690,7 +763,7 @@ def class_utilization(request):
         query.setdefault('floor',linked_room.get('floor_code','') or '__unrecorded__')
         request.GET = query
 
-    filters = _filters(request, rooms, [], semesters, reference_date=selected_date)
+    filters = _filters(request, rooms, [], semesters, reference_date=reference_day)
     revision_popup = revision_context is not None and request.GET.get('revision_popup') == '1'
     maintenance_picker = request.GET.get('maintenance_picker') == '1'
     if maintenance_picker and active_role != 'ADMIN':
@@ -705,7 +778,8 @@ def class_utilization(request):
     if filters["selected_semester"]:
         try:
             schedules = _load_timetable(
-                filters["selected_semester"], room_by_key, room_aliases, teacher_emails, **timetable_scope
+                filters["selected_semester"], master_room_by_key, master_room_aliases,
+                teacher_emails, **timetable_scope
             )
         except (DatabaseError, KeyError, TypeError, ValueError):
             data_errors.append("The selected timetable term could not be loaded.")
@@ -713,6 +787,8 @@ def class_utilization(request):
     if active_role == 'HOI':
         schedules = [row for row in schedules if _normalise(row['campus']) == _normalise(request.user.campus)]
 
+    schedules = [row for row in schedules if row.get('room_key') in room_by_key]
+    timetabled_room_keys = {row["room_key"] for row in schedules}
     card_schedules = schedules
     if not scoped_room and filters['selected_semester'] != get_current_semester(today):
         try:
@@ -725,7 +801,7 @@ def class_utilization(request):
     closed_days = {(day, campus) for day, day_date in week_dates.items() for campus in campuses
                    if closures_on(day_date, campus)}
     schedules = [row for row in schedules if (row['weekday'], row.get('campus', '')) not in closed_days]
-    filters = _filters(request, rooms, schedules, semesters, reference_date=selected_date)
+    filters = _filters(request, rooms, schedules, semesters, reference_date=reference_day)
     selected_semester = filters["selected_semester"]
     master_buildings = {room['building_key'] for room in rooms}
     filters['buildings'] = [building for building in filters['buildings'] if building['key'] in master_buildings]
@@ -743,7 +819,7 @@ def class_utilization(request):
     range_start, range_end = week_start, week_end
     room_by_key = {room["key"]: room for room in rooms}
 
-    from .booking_workflow import role, visible
+    from .booking_workflow import can_book_directly, visible
     booking_role = active_role
     is_reviewer = booking_role in ('ADMIN', 'HOD')
     pending_requests_count = 0
@@ -810,6 +886,7 @@ def class_utilization(request):
                     "can_review": False,
                     "room_name": room["room_name"],
                     "room_code": room["room_code"],
+                    "category_key": room["category_key"],
                 })
         except DatabaseError:
             data_errors.append("Classroom bookings could not be loaded from the application database.")
@@ -1058,11 +1135,13 @@ def class_utilization(request):
             "building_key": room["building_key"],
             "capacity": room["capacity"],
             "floor_code":room.get("floor_code",""),
+            "category_key": room["category_key"],
         }
         for room in booking_room_catalog
     ]
 
     from .utilization_summary import summarize_utilization
+    from .classroom_selection import playground_sport, selection_context
     summary = None if timetable_popup or revision_popup else summarize_utilization(
         booking_room_catalog,
         [*filters['occupancy_classes'], *[event for event in blocking_events if event['status'] == 'confirmed']],
@@ -1070,6 +1149,98 @@ def class_utilization(request):
         closures={(room['key'], day) for room in booking_room_catalog for day in selected_days
                   if (day, room['campus']) in closed_days},
     )
+    category_summary = []
+    idle_rooms = []
+    total_classrooms = []
+    if summary is not None:
+        for item in summary["room_usage"]:
+            has_timetable = item["key"] in timetabled_room_keys
+            if has_timetable and item["minutes"]:
+                continue
+            room = room_by_key[item["key"]]
+            idle_rooms.append({
+                "campus": room["campus"], "building": room["building"],
+                "floor": room["floor_code"], "code": room["room_code"],
+                "room_type": "Sports Facility" if playground_sport(room)[0] else room["category_label"],
+                "reason": "No use this week" if has_timetable else "No timetable",
+                "hours_used": item["minutes"] / 60,
+            })
+        for room in master_room_by_key.values():
+            restroom_type = RESTROOM_CATEGORIES.get(room["report_category_key"])
+            if not restroom_type:
+                continue
+            if active_role == "HOI" and room["campus_key"] != _normalise(request.user.campus):
+                continue
+            if any(filters[filter_key] and filters[filter_key] != value for filter_key, value in (
+                ("selected_campus", room["campus_key"]),
+                ("selected_building", room["building_key"]),
+                ("selected_floor", room["floor_code"] or "__unrecorded__"),
+                ("selected_room_key", room["key"]),
+            )):
+                continue
+            if search and not any(search in value.casefold() for value in (
+                room["campus"], room["building"], room["room_code"], room["room_name"], restroom_type,
+            )):
+                continue
+            idle_rooms.append({
+                "campus": room["campus"], "building": room["building"],
+                "floor": room["floor_code"], "code": room["room_code"],
+                "room_type": restroom_type, "reason": "No classroom timetable",
+                "hours_used": None,
+            })
+        idle_rooms.sort(key=lambda room: (room["campus"], room["building"], room["floor"], room["code"]))
+        summary["idle"] = len(idle_rooms)
+        timetabled_classroom_keys = {
+            room["key"] for room in booking_room_catalog
+            if room["category_key"] in TOTAL_CLASSROOM_CATEGORIES
+            and room["key"] in timetabled_room_keys
+        }
+        classroom_usage = [
+            item for item in summary["room_usage"] if item["key"] in timetabled_classroom_keys
+        ]
+        classroom_minutes = sum(item["minutes"] for item in classroom_usage)
+        classroom_capacity = sum(item["capacity"] for item in classroom_usage)
+        summary["rooms"] = len(timetabled_classroom_keys)
+        summary["utilization"] = round(classroom_minutes / classroom_capacity * 100, 1) if classroom_capacity else 0
+        usage_by_category = defaultdict(list)
+        for item in classroom_usage:
+            room = room_by_key[item["key"]]
+            category = "sports" if playground_sport(room)[0] else room["category_key"]
+            usage_by_category[category].append(item)
+            total_classrooms.append({
+                "campus": room["campus"], "building": room["building"],
+                "floor": room["floor_code"], "code": room["room_code"],
+                "room_type": "Sports Facility" if category == "sports" else room["category_label"],
+                "hours_used": item["minutes"] / 60,
+                "percent": round(item["minutes"] / item["capacity"] * 100, 1) if item["capacity"] else None,
+            })
+        total_classrooms.sort(key=lambda room: (room["campus"], room["building"], room["floor"], room["code"]))
+        categories = [(key, label) for key, label, _ in REPORT_CATEGORIES if key in TOTAL_CLASSROOM_CATEGORIES]
+        if usage_by_category["sports"]:
+            categories.append(("sports", "Sports Facilities"))
+        for key, label in categories:
+            usage = usage_by_category[key]
+            minutes = sum(item["minutes"] for item in usage)
+            capacity = sum(item["capacity"] for item in usage)
+            category_summary.append({
+                "key": key, "label": label, "rooms": len(usage),
+                "hours_used": minutes / 60, "hours_available": capacity / 60,
+                "percent": round(minutes / capacity * 100, 1) if capacity else None,
+            })
+        summary["classroom_hours_used"] = classroom_minutes / 60
+        summary["classroom_hours_available"] = classroom_capacity / 60
+    drawer_utilization = None
+    if timetable_popup and filters['selected_room_key'] in room_by_key:
+        drawer_room = room_by_key[filters['selected_room_key']]
+        drawer_summary = summarize_utilization(
+            [drawer_room],
+            [*filters['occupancy_classes'], *[event for event in blocking_events if event['status'] == 'confirmed']],
+            selected_days, summary_grid_start, summary_grid_end,
+            closures={(drawer_room['key'], day) for day in selected_days
+                      if (day, drawer_room['campus']) in closed_days},
+            include_heatmap=False,
+        )
+        drawer_utilization = drawer_summary['room_usage'][0]['percent']
     headers = _day_headers(visible_days, today=reference_day)
     for header in headers:
         header.update(annotations[header['day']])
@@ -1081,7 +1252,6 @@ def class_utilization(request):
         query['date'] = day.isoformat()
         query['semester'] = selected_semester
         return '?' + query.urlencode()
-    from .classroom_selection import selection_context
     if timetable_popup:
         back_query = request.GET.copy()
         for key in ('timetable_popup', 'room', 'booking_id'):
@@ -1092,6 +1262,11 @@ def class_utilization(request):
                                       partially_booked=rooms_with_open_slots & rooms_with_booked_slots,
                                       maintenance_windows=maintenance_windows, maintenance_date=reference_day,
                                       grid_hours=(grid_start,grid_end))
+        if summary is not None:
+            usage = {item["key"]: item["percent"] for item in summary["room_usage"]}
+            for floor in selection["floor_cards"]:
+                for room in floor["classrooms"]:
+                    room["weekly_utilization"] = usage.get(room["key"])
         if booking_role == 'ADMIN' and selection['selection_step'] == 4 and selection['floor_undo_records']:
             selection['floor_undo_token'] = floor_undo_token(
                 request.user, filters['selected_campus'], filters['selected_building'],
@@ -1107,12 +1282,18 @@ def class_utilization(request):
         "current_week_url": week_url(today),
         "holiday_calendar_available": all(year_available(year) for year in {week_start.year, week_end.year}),
         "design_summary": summary,
+        "drawer_utilization": drawer_utilization,
+        "category_summary": category_summary,
+        "idle_rooms": idle_rooms,
+        "total_classrooms": total_classrooms,
+        "report_categories": [{"key": key, "label": label, "color": color} for key, label, color in REPORT_CATEGORIES],
         **filters,
         "grid_rows": grid_rows,
         "visible_days": visible_days,
         "day_headers": headers,
         "maintenance_selection_days": maintenance_selection_days,
         "selected_date": reference_day.isoformat(),
+        "selected_period": selected_period,
         "selected_booking": selected_booking,
         "selected_maintenance": selected_maintenance,
         "time_range_label": f"{grid_start:02d}:00-{grid_end:02d}:00",
@@ -1136,7 +1317,13 @@ def class_utilization(request):
         "include_weekends": include_weekends,
         "include_after_hours": include_after_hours,
         "booking_role": booking_role,
-        "can_book": booking_role in ("TEACHER", "ADMIN") and not maintenance_picker,
+        "can_book": not maintenance_picker and (
+            revision_context is not None or (
+                can_book_directly(request.user, booking_role)
+                and (booking_role == "ADMIN" or not filters["selected_campus"]
+                     or filters["selected_campus"] == _normalise(request.user.campus))
+            )
+        ),
         "is_reviewer": is_reviewer,
         "pending_requests_count": pending_requests_count,
         "export_url": f"?{params.urlencode()}",

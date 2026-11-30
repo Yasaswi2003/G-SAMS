@@ -2,6 +2,7 @@
 import json
 from datetime import date, datetime, timedelta
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.http import JsonResponse
@@ -10,6 +11,14 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from usermanagement.models import UserGroups
 from .models import ClassroomBooking as Booking, ClassroomBookingHistory as History, ClassroomBookingLock, ClassroomBookingChangeRequest as ChangeRequest
+
+DIRECT_BOOKING_SOURCES = {"ADMIN": "admin_direct", "HOI": "hoi_direct", "HOD": "hod_direct"}
+
+
+def can_book_directly(user, active_role):
+    return active_role == "ADMIN" or (
+        active_role in DIRECT_BOOKING_SOURCES and bool((user.campus or "").strip())
+    )
 
 
 class BookingConflict(ValueError):
@@ -48,12 +57,16 @@ def visible(user, active_role=None):
     qs = Booking.objects.filter(is_active=True).select_related('booked_by', 'reviewed_by', 'confirmed_by', 'admin_decided_by').prefetch_related('history__performed_by','change_requests__reviewed_by')
     if r == 'ADMIN':
         return qs
-    if r == 'HOD' and user.dept_code and user.campus:
-        return qs.filter(Q(requester_department__iexact=user.dept_code.strip(), requester_campus__iexact=user.campus.strip()) | Q(booking_source='admin_direct', campus_code__iexact=user.campus.strip()))
+    if r == 'HOD' and user.campus:
+        campus = user.campus.strip()
+        scope = Q(booking_source__in=DIRECT_BOOKING_SOURCES.values(), campus_code__iexact=campus)
+        if user.dept_code:
+            scope |= Q(requester_department__iexact=user.dept_code.strip(), requester_campus__iexact=campus)
+        return qs.filter(scope)
     if r == 'HOI' and user.campus:
         return qs.filter(requester_campus__iexact=user.campus.strip())
     if r == 'TEACHER':
-        return qs.filter(Q(booked_by=user) | Q(booking_source='admin_direct', campus_code__iexact=user.campus or '__unassigned__'))
+        return qs.filter(Q(booked_by=user) | Q(booking_source__in=DIRECT_BOOKING_SOURCES.values(), campus_code__iexact=user.campus or '__unassigned__'))
     return qs.none()
 
 
@@ -74,7 +87,7 @@ def lock_bookings():
         raise DatabaseError('Booking mutex missing; run migrations.')
 
 
-def slot(data, existing=None, reserve_pending=True):
+def slot(data, existing=None, reserve_pending=True, *, allowed_campus=None):
     from . import class_utilization as cu
     rooms, by_key, aliases = cu._load_room_catalog()
     key = data.get('room_key') or (existing.room_key if existing else '')
@@ -86,6 +99,8 @@ def slot(data, existing=None, reserve_pending=True):
         room = matches[0] if len(matches) == 1 else None
     if room is None:
         raise ValueError('Select a valid active classroom.')
+    if allowed_campus is not None and cu._normalise(room["campus"]) != cu._normalise(allowed_campus):
+        raise PermissionDenied("You can only book classrooms on your assigned campus.")
     for field, expected in [('campus', room['campus']), ('building', room['building_key'])]:
         if data.get(field) and cu._normalise(data[field]) != cu._normalise(expected):
             raise ValueError('Campus, building and room must match.')
@@ -169,19 +184,15 @@ def apply_slot(booking, values):
 @require_POST
 def book_classroom(request):
     r = role(request.user)
-    if r not in ('TEACHER', 'ADMIN'):
-        return JsonResponse({'error': 'Only Teachers and Admin can create bookings.'}, status=403)
+    if not can_book_directly(request.user, r):
+        return JsonResponse({'error': 'Only Admin, HOI and HOD can create classroom bookings. HOI and HOD must have an assigned campus.'}, status=403)
     purpose = request.POST.get('purpose', '').strip()
     if not purpose:
         return JsonResponse({'error': 'Booking purpose is required.'}, status=400)
-    if r == 'TEACHER' and (not request.user.dept_code or not request.user.campus):
-        return JsonResponse({'error': 'Your department and campus must be assigned before requesting a room.'}, status=400)
     try:
         with transaction.atomic():
             lock_bookings()
-            values = slot(request.POST)
-            if r == 'TEACHER' and Booking.objects.filter(booked_by=request.user, booking_date=values[1], from_time__lt=values[3], to_time__gt=values[2], status__in=['pending','hod_approved','confirmed'], is_active=True).exists():
-                raise ValueError('You already have an overlapping classroom request or booking at this time.')
+            values = slot(request.POST, allowed_campus=None if r == 'ADMIN' else request.user.campus)
             booking = Booking(booked_by=request.user, purpose=purpose,
                 title=request.POST.get('subject_name', '').strip()[:150] or purpose[:150],
                 subject_code=request.POST.get('subject_code', '').strip()[:50],
@@ -189,15 +200,16 @@ def book_classroom(request):
                 details=request.POST.get('details', '').strip(),
                 teacher_name=request.user.get_full_name() or request.user.username,
                 teacher_id=request.user.username, teacher_email=request.user.email,
-                requester_department=request.user.dept_code or '', requester_campus=request.user.campus or values[0]['campus'],
-                status='confirmed' if r == 'ADMIN' else 'pending',
-                booking_source='admin_direct' if r == 'ADMIN' else 'teacher_request')
+                requester_department=request.user.dept_code or '', requester_campus=(request.user.campus or '').strip() or values[0]['campus'],
+                status='confirmed', booking_source=DIRECT_BOOKING_SOURCES[r])
             apply_slot(booking, values)
+            booking.confirmed_by, booking.confirmed_at = request.user, timezone.now()
             if r == 'ADMIN':
-                booking.confirmed_by, booking.confirmed_at = request.user, timezone.now()
                 booking.admin_decided_by, booking.admin_decided_at = request.user, timezone.now()
             booking.save()
-            audit(booking, request.user, r, 'Confirmed' if r == 'ADMIN' else 'Submitted', comments=purpose)
+            audit(booking, request.user, r, 'Confirmed', comments=purpose)
+    except PermissionDenied as exc:
+        return JsonResponse({'error': str(exc)}, status=403)
     except BookingConflict as exc:
         return exc.response()
     except (ValueError, TypeError) as exc:
@@ -213,7 +225,9 @@ def book_classroom(request):
 @login_required
 @require_GET
 def availability(request):
-    if role(request.user) not in ('TEACHER', 'ADMIN'):
+    r = role(request.user)
+    direct = can_book_directly(request.user, r)
+    if not direct and not (r == 'TEACHER' and request.GET.get('booking_id')):
         return JsonResponse({'error': 'Permission denied.'}, status=403)
     try:
         existing = None
@@ -222,8 +236,10 @@ def availability(request):
             existing = visible(request.user).filter(pk=int(booking_id)).first() if booking_id.isdigit() else None
             if existing is None or existing.booked_by_id != request.user.pk or existing.booking_source != 'teacher_request':
                 return JsonResponse({'error': 'You can only check edits to your own faculty request.'}, status=403)
-        room, day, start, end, _ = slot(request.GET, existing)
+        room, day, start, end, _ = slot(request.GET, existing, allowed_campus=request.user.campus if direct and r != 'ADMIN' else None)
         return JsonResponse({'available': True, 'capacity': room['capacity'], 'message': 'Available. Availability is checked again on submission and confirmation.'})
+    except PermissionDenied as exc:
+        return JsonResponse({'error': str(exc)}, status=403)
     except BookingConflict as exc:
         return exc.response()
     except (ValueError, TypeError) as exc:

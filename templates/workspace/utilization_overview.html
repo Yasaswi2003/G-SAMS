@@ -1,6 +1,66 @@
 <section class="ref-metrics" aria-label="Class utilization summary">
-  <article class="ref-metric"><span class="ref-icon"><i class="bx bx-buildings"></i></span><div><p>Total Classrooms</p><strong>{{ design_summary.rooms }}</strong><small>Active rooms in selected scope</small></div></article>
-  <article class="ref-metric"><span class="ref-icon"><i class="bx bx-bar-chart-alt-2"></i></span><div><p>Avg Utilization</p><strong>{{ design_summary.utilization }}%</strong><small>Classes and confirmed bookings</small></div></article>
+  <article class="ref-metric"><span class="ref-icon"><i class="bx bx-buildings"></i></span><div><p>Total Classrooms</p><strong>{{ design_summary.rooms }}</strong><small>Classrooms with a timetable</small></div><button type="button" class="cu-metric-report-open" aria-haspopup="dialog" aria-controls="cuTotalClassrooms" aria-label="View total classrooms"></button></article>
+  <article class="ref-metric"><span class="ref-icon"><i class="bx bx-bar-chart-alt-2"></i></span><div><div class="ref-metric-heading"><p>Avg Utilization</p>{% if category_summary %}<button type="button" class="cu-category-info" data-category-report-open aria-haspopup="dialog" aria-controls="cuCategoryReport" aria-label="View utilization by room category" title="View utilization by room category"><i class="bx bx-info-circle" aria-hidden="true"></i></button>{% endif %}</div><strong>{{ design_summary.utilization|floatformat:"-1" }}%</strong><small>Classes and confirmed bookings in these rooms</small></div></article>
   <article class="ref-metric"><span class="ref-icon ref-icon-gold"><i class="bx bx-time-five"></i></span><div><p>Peak Hour</p><strong class="ref-time">{{ design_summary.peak }}</strong><small>Highest classroom usage</small></div></article>
-  <article class="ref-metric"><span class="ref-icon"><i class="bx bx-door-open"></i></span><div><p>Idle Rooms</p><strong>{{ design_summary.idle }}</strong><small>No scheduled use in this view</small></div></article>
+  <article class="ref-metric"><span class="ref-icon"><i class="bx bx-door-open"></i></span><div><p>Idle Rooms</p><strong>{{ design_summary.idle }}</strong><small>Unused this week or without a timetable</small></div><button type="button" class="cu-metric-report-open" aria-haspopup="dialog" aria-controls="cuIdleRooms" aria-label="View {{ design_summary.idle }} idle rooms"></button></article>
 </section>
+{% if category_summary %}
+<dialog id="cuCategoryReport" class="cu-category-report" aria-labelledby="cuCategoryReportTitle">
+    <div class="cu-category-report-head">
+        <h2 id="cuCategoryReportTitle">Utilization by room category</h2>
+        <form method="dialog"><button type="submit" class="cu-category-report-close" aria-label="Close room category report">&times;</button></form>
+    </div>
+    <p>Uses the same timetabled classrooms and selected hours as Average Utilization. Hours used include scheduled classes and confirmed bookings, with overlaps counted once. Capacity hours cover open campus days.</p>
+    <div class="cu-category-report-scroll">
+        <table>
+            <thead><tr><th scope="col">Room category</th><th scope="col">Rooms</th><th scope="col">Hours used</th><th scope="col">Capacity hours</th><th scope="col">Occupancy</th></tr></thead>
+            <tbody>{% for category in category_summary %}
+                <tr class="cu-category-{{ category.key }}">
+                    <th scope="row">{{ category.label }}</th><td>{{ category.rooms }}</td><td>{{ category.hours_used|floatformat:1 }}</td><td>{{ category.hours_available|floatformat:1 }}</td>
+                    <td>{% if category.percent is not None %}<span class="cu-category-bar" aria-hidden="true"><span style="width:{{ category.percent|floatformat:'1u' }}%"></span></span> {{ category.percent|floatformat:"-1" }}%{% else %}Not available{% endif %}</td>
+                </tr>
+            {% endfor %}</tbody>
+            <tfoot><tr>
+                <th scope="row">Total classrooms</th><td>{{ design_summary.rooms }}</td>
+                <td>{{ design_summary.classroom_hours_used|floatformat:1 }}</td>
+                <td>{{ design_summary.classroom_hours_available|floatformat:1 }}</td>
+                <td>{{ design_summary.utilization|floatformat:"-1" }}%</td>
+            </tr></tfoot>
+        </table>
+    </div>
+</dialog>
+{% endif %}
+<dialog id="cuTotalClassrooms" class="cu-category-report cu-room-list-report" aria-labelledby="cuTotalClassroomsTitle">
+    <div class="cu-category-report-head">
+        <h2 id="cuTotalClassroomsTitle">Total classrooms ({{ design_summary.rooms }})</h2>
+        <form method="dialog"><button type="submit" class="cu-category-report-close" aria-label="Close total classrooms">&times;</button></form>
+    </div>
+    <p>Week of {{ week_start|date:"d M Y" }}. Hours used include scheduled classes and confirmed bookings.</p>
+    {% if total_classrooms %}
+    <div class="cu-category-report-scroll">
+        <table>
+            <thead><tr><th scope="col">Campus</th><th scope="col">Building</th><th scope="col">Floor</th><th scope="col">Room code</th><th scope="col">Room type</th><th scope="col">Hours used</th><th scope="col">Occupancy</th></tr></thead>
+            <tbody>{% for room in total_classrooms %}
+                <tr><td>{{ room.campus }}</td><td>{{ room.building }}</td><td>{{ room.floor|default:"Not recorded" }}</td><th scope="row">{{ room.code }}</th><td>{{ room.room_type }}</td><td>{{ room.hours_used|floatformat:1 }}</td><td>{% if room.percent is None %}Not available{% else %}{{ room.percent|floatformat:"-1" }}%{% endif %}</td></tr>
+            {% endfor %}</tbody>
+        </table>
+    </div>
+    {% else %}<p>No timetabled classrooms in the selected scope.</p>{% endif %}
+</dialog>
+<dialog id="cuIdleRooms" class="cu-category-report cu-room-list-report" aria-labelledby="cuIdleRoomsTitle">
+    <div class="cu-category-report-head">
+        <h2 id="cuIdleRoomsTitle">Idle rooms ({{ design_summary.idle }})</h2>
+        <form method="dialog"><button type="submit" class="cu-category-report-close" aria-label="Close idle rooms">&times;</button></form>
+    </div>
+    <p>Week of {{ week_start|date:"d M Y" }}. Rooms without a semester timetable can still have confirmed bookings.</p>
+    {% if idle_rooms %}
+    <div class="cu-category-report-scroll">
+        <table>
+            <thead><tr><th scope="col">Campus</th><th scope="col">Building</th><th scope="col">Floor</th><th scope="col">Room code</th><th scope="col">Room type</th><th scope="col">Reason</th><th scope="col">Hours used</th></tr></thead>
+            <tbody>{% for room in idle_rooms %}
+                <tr><td>{{ room.campus }}</td><td>{{ room.building }}</td><td>{{ room.floor|default:"Not recorded" }}</td><th scope="row">{{ room.code }}</th><td>{{ room.room_type }}</td><td>{{ room.reason }}</td><td>{% if room.hours_used is None %}Not tracked{% else %}{{ room.hours_used|floatformat:1 }}{% endif %}</td></tr>
+            {% endfor %}</tbody>
+        </table>
+    </div>
+    {% else %}<p>No idle rooms in the selected scope.</p>{% endif %}
+</dialog>
