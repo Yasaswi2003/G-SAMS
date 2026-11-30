@@ -375,6 +375,9 @@ class BookingWorkflowTests(TestCase):
             self.assertNotContains(response,'id="bw-admin-direct"')
             self.assertNotContains(response,'Analytics Dashboard')
             self.assertNotContains(response,'View classroom timetable')
+            head = response.content.split(b'</head>', 1)[0]
+            self.assertIn(b'classroom_design.css', head)
+            self.assertIn(b'booking_management.css', head)
 
     def test_staff_uses_teacher_workflow_and_scopes_fail_closed(self):
         from .booking_workflow import role, visible
@@ -2408,6 +2411,9 @@ class BookingWorkflowTests(TestCase):
                 'date': (monday + timedelta(days=7)).isoformat(), 'campus': 'VSP',
             })
         self.assertContains(overview, 'id="booking-loading"', count=1)
+        head = overview.content.split(b'</head>', 1)[0]
+        self.assertIn(b'classroom_design.css', head)
+        self.assertIn(b'class_utilization_reference.css', head)
         self.assertLess(overview.content.index(b'aria-label="Schedule filters"'),
                         overview.content.index(b'aria-label="Class utilization summary"'))
         keys = ('rooms', 'utilization', 'peak', 'idle')

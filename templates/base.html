@@ -241,6 +241,7 @@
       <script>
 
       </script>
+    {% block page_styles %}{% endblock %}
   </head>
 <div id="overlay">
 	<div class="cv-spinner">
@@ -520,7 +521,7 @@
         </header>
         {% block body %}
 		 {% endblock %}
-        <link rel="stylesheet" href="{% static 'user/css/typography.css' %}" />
+        {% block late_typography %}<link rel="stylesheet" href="{% static 'user/css/typography.css' %}" />{% endblock %}
       </section>
     </div>
 

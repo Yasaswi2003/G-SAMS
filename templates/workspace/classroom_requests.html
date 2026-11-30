@@ -1,7 +1,14 @@
 {% extends 'base.html' %}
 {% load static %}
-{% block body %}
+{% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/classroom_requests.css' %}?v=backdrop-1">
+<link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-11">
+<link rel="stylesheet" href="{% static 'user/css/booking_management.css' %}?v=management-9">
+<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
+{% endblock %}
+{% block late_typography %}{% endblock %}
+{% block body %}
 <main class="classroom-design bw{% if booking_role == 'TEACHER' %} bw-teacher{% endif %}">
 <div class="bw-hero"><div><h1>Classroom Booking Management</h1>
 <p>{% if booking_role == 'TEACHER' %}Track your existing booking requests and decisions. Contact your administrator for a new classroom booking.{% elif booking_role == 'HOD' %}Review department requests and book classrooms from the timetable for your assigned campus.{% elif booking_role == 'HOI' %}View bookings and book classrooms from the timetable for your assigned campus.{% elif booking_role == 'ADMIN' %}Manage requests, allocate rooms and confirm bookings across all campuses.{% else %}An active Teacher, HOD, HOI or Admin role is required.{% endif %}</p>
@@ -228,8 +235,5 @@ if(focusBooking&&/^\d+$/.test(focusBooking)){const target=[...document.querySele
 ClassroomBookingLive({versionUrl:"{% url 'booking_updates' %}",refresh:reloadRequests});
 })();
 </script>
-<link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-11">
-<link rel="stylesheet" href="{% static 'user/css/booking_management.css' %}?v=management-9">
 <script src="{% static 'js/booking_management.js' %}?v=management-4"></script>
 {% endblock %}

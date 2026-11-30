@@ -1,6 +1,6 @@
 {% extends timetable_layout|default:'base.html' %}
 {% load static %}
-{% block body %}
+{% block page_styles %}
 <style>
 /* ================================================================
    CLASS UTILIZATION â€” GITAM Project Colors
@@ -918,6 +918,18 @@
 .cu-booking-focus{display:flex;gap:12px;align-items:flex-start;padding:14px 18px;margin-bottom:18px;background:#edf7f2;border:1px solid #b6d9c9;border-radius:12px;color:#225c48;font-size:13px;line-height:1.7}.cu-booking-focus>i{font-size:22px;margin-top:3px}.cu-grid td.cu-selected-booking-period{background:#fff8df!important;box-shadow:inset 3px 0 #dba633,inset -3px 0 #dba633}.cu-grid td.cu-selected-booking-period:after{content:'';pointer-events:none;position:absolute;inset:0;border-top:1px solid #e3bf62;border-bottom:1px solid #e3bf62}.cu-grid:has(thead th:nth-child(2):last-child){max-width:100%;min-width:320px}.cu-grid:has(thead th:nth-child(2):last-child) td .cu-cell-inner{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.cu-grid:has(thead th:nth-child(2):last-child) .cu-slot-booked{width:100%}
 .cu-status-changes_requested{background:#fff2d6!important;border-color:#d5b36b!important;color:#875c19!important}
 </style>
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-29">
+<link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-14">
+<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-43">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-44">
+{% if not timetable_layout or timetable_layout == 'base.html' %}<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">{% endif %}
+{% endblock %}
+{% block late_typography %}{% endblock %}
+{% block body %}
 
 {{ revision_context|json_script:'cu-revision-context' }}
 <main class="classroom-design cu-page{% if timetable_popup %} cu-popup-page{% else %} cu-ref{% endif %}">
@@ -1223,7 +1235,6 @@
 {% endif %}
 </main>
 {% if booking_role == 'ADMIN' and not maintenance_picker %}{% include 'workspace/maintenance_planner.html' %}{% endif %}
-<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-29">
 
 {% if not timetable_popup and not revision_popup and floor_cards and not selected_classroom or not timetable_popup and not revision_popup and classroom_cards and not selected_classroom %}
 <dialog class="cu-timetable-modal" id="cuTimetableModal" aria-label="Weekly Timetable">
@@ -1635,11 +1646,4 @@
     const bookingLive=ClassroomBookingLive({versionUrl:"{% url 'booking_updates' %}",refresh:reloadSchedule});
 })();
 </script>
-<link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-14">
-<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-43">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-44">
 {% endblock %}
