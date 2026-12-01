@@ -1,0 +1,218 @@
+﻿{% extends 'base.html' %}
+{% load static l10n %}
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-44">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-30">
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-45">
+<link rel="stylesheet" href="{% static 'user/css/classroom_transfer.css' %}?v=room-status-1">
+{% endblock %}
+{% block body %}
+<main class="classroom-design cu-page cm-manage ct-page" id="ct-workflow"
+      data-faculty="{% url 'classroom_transfer_faculty' %}" data-timetable="{% url 'classroom_transfer_timetable' %}"
+      data-request="{% url 'classroom_transfer_request' %}" data-preview="{% url 'class_utilization' %}">
+    <header class="cm-manage-hero">
+        <div><h1>Room Transfer</h1><p>Manage faculty classroom transfers and timetable allocations.</p></div>
+        <button class="cm-primary" type="button" id="rt-new">New Transfer</button>
+    </header>
+    <div class="rt-metrics">
+        <div>Total Transfers <strong>{{ summary.total }}</strong></div>
+        <div>Pending Confirmation <strong>{{ summary.pending }}</strong></div>
+        <div>Completed Transfers <strong>{{ summary.completed }}</strong></div>
+        <div>Cancelled Transfers <strong>{{ summary.cancelled }}</strong></div>
+    </div>
+    <nav class="rt-tabs" role="tablist" aria-label="Room transfer sections">
+        <a id="rt-tab-wizard" href="#rt-wizard" role="tab" aria-selected="true" aria-controls="rt-wizard">New Transfer</a>
+        <a id="rt-tab-drafts" href="#rt-drafts" role="tab" aria-selected="false" aria-controls="rt-drafts" tabindex="-1">Pending / Draft Transfers</a>
+        <a id="rt-tab-history" href="#rt-history" role="tab" aria-selected="false" aria-controls="rt-history" tabindex="-1">Transfer History</a>
+        <a id="rt-tab-analytics" href="#rt-analytics" role="tab" aria-selected="false" aria-controls="rt-analytics" tabindex="-1">Transfer Analytics</a>
+    </nav>
+
+    <section class="cm-manage-card rt-section" id="rt-wizard" role="tabpanel" aria-labelledby="rt-tab-wizard">
+        <h2 id="rt-wizard-title" tabindex="-1">New Room Transfer</h2>
+        <ol class="rt-steps" aria-label="Transfer steps">
+            <li aria-current="step"><span>Faculty</span></li><li><span>Subject</span></li>
+            <li><span>Timetable</span></li><li><span>Classroom</span></li><li><span>Details</span></li><li><span>Review</span></li>
+        </ol>
+        <form id="rt-form">
+            {% csrf_token %}
+            <section data-step="1">
+                <h3>Identify the faculty member</h3>
+                <div class="rt-fields rt-lookup">
+                    <label>Employee ID<input id="rt-employee" maxlength="100" autocomplete="off" placeholder="Enter an ID or faculty name"></label>
+                    <button type="button" id="rt-lookup">Search</button>
+                    <label id="rt-match-wrap" hidden>Matching faculty<select id="rt-matches"></select></label>
+                </div>
+                <dl id="rt-faculty" class="rt-facts" hidden></dl>
+            </section>
+            <section data-step="2" hidden>
+                <h3>Select the subject</h3>
+                <div class="rt-fields">
+                    <label>Filter subjects<input id="rt-subject-search" type="search"></label>
+                    <label>Subject<select name="subject" id="rt-subject"></select></label>
+                    <label>Subject code<input id="rt-subject-code" readonly></label>
+                </div>
+                <dl id="rt-subject-info" class="rt-facts" hidden></dl>
+            </section>
+            <section data-step="3" hidden>
+                <h3>Select timetable periods</h3>
+                <p>Select weekly periods. The effective dates determine which occurrences move.</p>
+                <nav class="cu-week-nav" aria-label="Timetable week">
+                    <button type="button" data-week="previous">Previous Week</button>
+                    <button type="button" data-week="current">Current Week</button>
+                    <button type="button" data-week="next">Next Week</button>
+                    <strong id="rt-week-range"></strong>
+                </nav>
+                <div class="cu-compact-grid" id="rt-grid"></div>
+                <h3 id="rt-slot-count">0 selected periods</h3>
+                <ul id="rt-slots"></ul>
+            </section>
+            <section data-step="4" hidden>
+                <h3>Choose the replacement classroom</h3>
+                <div class="rt-fields">
+                    <label>Campus<input id="rt-campus" readonly></label>
+                    <label>Building<select id="rt-building"></select></label>
+                    <label>Floor<select id="rt-floor"></select></label>
+                    <label>Search classrooms<input type="search" id="rt-room-search"></label>
+                </div>
+                <div id="rt-rooms" class="ct-rooms"></div>
+                <div id="rt-preview" hidden>
+                    <p id="rt-preview-periods"></p>
+                    <label>Preview week<select id="rt-preview-week"></select></label>
+                    <iframe title="Selected classroom weekly timetable" id="rt-preview-frame" loading="lazy"></iframe>
+                </div>
+            </section>
+            <section data-step="5" hidden>
+                <h3>Set transfer details</h3>
+                <div class="rt-fields">
+                    <label>Transfer type<select name="type"><option value="">Select a type</option>
+                        <option value="temporary">Temporary Transfer</option><option value="permanent">Permanent Transfer</option>
+                    </select></label>
+                    <label>Effective from<input name="effective" type="date" min="{{ today|date:'Y-m-d' }}"></label>
+                    <label id="rt-end-label" hidden>End date<input name="end" type="date" min="{{ today|date:'Y-m-d' }}"></label>
+                    <label>Reason<select name="reason"><option value="">Select a reason</option>
+                        {% for reason in reasons %}<option>{{ reason }}</option>{% endfor %}
+                    </select></label>
+                    <label id="rt-other-label" hidden>Specify reason<input name="other" maxlength="1000"></label>
+                    <label>Additional remarks<textarea name="remarks" rows="2" maxlength="1000"></textarea></label>
+                </div>
+                <p id="rt-date-help"></p>
+            </section>
+            <section data-step="6" hidden id="rt-review"></section>
+            <p id="rt-status" role="status"></p>
+            <footer class="rt-controls">
+                <button type="button" id="rt-back">Back</button>
+                <button type="button" id="rt-save">Save as Draft</button>
+                <button type="button" id="rt-cancel">Cancel</button>
+                <button type="submit" id="rt-continue">Continue</button>
+            </footer>
+        </form>
+    </section>
+
+    <section class="cm-manage-card rt-section" id="rt-drafts" role="tabpanel" aria-labelledby="rt-tab-drafts" hidden>
+        <h2>Pending and Draft Transfers</h2>
+        <p id="rt-draft-status" role="status"></p>
+        {% for record in restoration_alerts %}
+            <details><summary>RT-{{ record.pk|stringformat:'06d' }} requires a restoration review</summary>
+                <ul>{% for alert in record.data.restoration_alerts %}<li>{{ alert }}</li>{% endfor %}</ul>
+            </details>
+        {% endfor %}
+        <div class="cm-table-wrap"><table class="cm-table rt-records">
+            <thead><tr><th>Transfer reference</th><th>Faculty</th><th>Employee ID</th><th>Subject</th><th>Previous room</th><th>New room</th><th>Transfer type</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>{% for draft in drafts %}
+                <tr>
+                    <td>RT-{{ draft.pk|stringformat:'06d' }}</td><td>{{ draft.faculty_name|default:'—' }}</td>
+                    <td>{{ draft.faculty_id|default:'—' }}</td><td>{{ draft.display_subject|default:'—' }}</td>
+                    <td>{{ draft.data.preview.original|join:'; '|default:'—' }}</td>
+                    <td>{{ draft.data.preview.destination|default:draft.destination_key|default:'—' }}</td>
+                    <td>{{ draft.transfer_type|title|default:'—' }}</td><td>{{ draft.created_at|date:'d M Y' }}</td>
+                    <td>{% if draft.status == 'pending' %}Pending confirmation{% else %}{{ draft.status|title }}{% endif %}</td>
+                    <td><div class="rt-actions">
+                        <details><summary>View</summary><p>{{ draft.data.reason|default:'Reason pending' }}{% if draft.data.other %} &middot; {{ draft.data.other }}{% endif %}</p>
+                            {% if draft.data.effective %}<p>Effective {{ draft.data.effective }}{% if draft.data.end %} &ndash; {{ draft.data.end }}{% endif %}</p>{% endif %}
+                        </details>
+                        <button type="button" data-resume="{{ draft.pk }}">{% if draft.status == 'draft' %}Edit Draft{% else %}Resume{% endif %}</button>
+                        <button type="button" data-cancel="{{ draft.pk }}">Cancel</button>
+                        {% with draft_key=draft.pk|stringformat:'d' %}{{ draft.data|json_script:draft_key }}{% endwith %}
+                    </div></td>
+                </tr>
+            {% empty %}<tr><td colspan="10">No saved transfers to continue.</td></tr>{% endfor %}</tbody>
+        </table></div>
+    </section>
+
+    <section class="cm-manage-card rt-section" id="rt-history" role="tabpanel" aria-labelledby="rt-tab-history" hidden>
+        <h2>Transfer History</h2>
+        <form class="cm-filters" method="get" action="#rt-history">
+            <label>Search<input type="search" name="q" value="{{ filters.q }}" placeholder="Reference, faculty or subject"></label>
+            <label>Campus<input name="campus" value="{{ filters.campus }}"></label>
+            <label>Building<input name="building" value="{{ filters.building }}"></label>
+            <label>Department<input name="department" value="{{ filters.department }}"></label>
+            <label>Type<select name="type"><option value="">All types</option>
+                <option value="temporary"{% if filters.type == 'temporary' %} selected{% endif %}>Temporary</option>
+                <option value="permanent"{% if filters.type == 'permanent' %} selected{% endif %}>Permanent</option>
+            </select></label>
+            <label>Effective on<input type="date" name="date" value="{{ filters.date }}"></label>
+            <label>Status<select name="status"><option value="">All statuses</option>
+                {% for status in statuses %}<option value="{{ status }}"{% if filters.status == status %} selected{% endif %}>{% if status == 'pending' %}Pending Confirmation{% else %}{{ status|title }}{% endif %}</option>{% endfor %}
+            </select></label>
+            <button type="submit">Filter transfers</button>
+        </form>
+        <div class="cm-table-wrap"><table class="cm-table rt-records">
+            <thead><tr><th>Reference</th><th>Faculty</th><th>Subject</th><th>Previous room</th><th>New room</th><th>Type / dates</th><th>Reason</th><th>Initiated by / date</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+            {% for record in records %}
+                <tr>
+                    <td>RT-{{ record.pk|stringformat:'06d' }}</td>
+                    <td>{{ record.faculty_name }}<br>{{ record.faculty_id }}</td><td>{{ record.subject }}</td>
+                    <td>{{ record.data.preview.original|join:'; ' }}</td><td>{{ record.data.preview.destination|default:record.destination_key }}</td>
+                    <td>{{ record.transfer_type|title }}<br>{{ record.effective_date|date:'d M Y' }}{% if record.end_date %} &ndash; {{ record.end_date|date:'d M Y' }}{% endif %}</td>
+                    <td>{{ record.data.reason }}{% if record.data.other %} &middot; {{ record.data.other }}{% endif %}</td>
+                    <td>{{ record.initiated_by.get_full_name|default:record.initiated_by.username }}<br>{{ record.created_at|date:'d M Y H:i' }}</td>
+                    <td>{% if record.status == 'completed' and record.transfer_type == 'temporary' and record.end_date and record.end_date < today %}Expired{% elif record.status == 'pending' %}Pending Confirmation{% else %}{{ record.status|title }}{% endif %}</td>
+                    <td><details><summary>View details and audit</summary>
+                        {% if record.data.remarks %}<p>{{ record.data.remarks }}</p>{% endif %}
+                        {% for period in record.data.preview.periods %}
+                            <div>{{ period.date }} {{ period.timing }}
+                                <a href="{% url 'class_utilization' %}?room={{ period.room|urlencode }}&amp;date={{ period.date }}">Original room timetable</a>
+                                <a href="{% url 'class_utilization' %}?room={{ record.destination_key|urlencode }}&amp;date={{ period.date }}">New room timetable</a>
+                            </div>
+                        {% endfor %}
+                        <ul>{% for entry in record.audit %}<li>{{ entry.action }} &middot; {{ entry.by }} &middot; <time>{{ entry.at }}</time> {{ entry.note }}</li>{% endfor %}</ul>
+                    </details></td>
+                </tr>
+            {% empty %}<tr><td colspan="10">No transfers match these filters.</td></tr>{% endfor %}
+            </tbody>
+        </table></div>
+        {% if records.has_other_pages %}<nav class="ct-week" aria-label="History pages">
+            {% if records.has_previous %}<a href="?{{ page_query }}&amp;page={{ records.previous_page_number }}#rt-history">Previous</a>{% endif %}
+            <span>Page {{ records.number }} of {{ records.paginator.num_pages }}</span>
+            {% if records.has_next %}<a href="?{{ page_query }}&amp;page={{ records.next_page_number }}#rt-history">Next</a>{% endif %}
+        </nav>{% endif %}
+        {% if history.paginator.count %}
+        <details><summary>Earlier single-class transfers</summary>
+            <ul>{% for entry in history %}<li>{{ entry.faculty_name }} &middot; {{ entry.subject_name }} | {{ entry.subject_code }} &middot; {{ entry.original_location }} &rarr; {{ entry.destination_location }} &middot; {{ entry.purpose }}</li>{% endfor %}</ul>
+            {% if history.has_next %}<a href="?legacy_page={{ history.next_page_number }}#rt-history">More earlier transfers</a>{% endif %}
+        </details>
+        {% endif %}
+    </section>
+
+    <section class="cm-manage-card rt-section" id="rt-analytics" role="tabpanel" aria-labelledby="rt-tab-analytics" hidden>
+        <h2>Transfer Analytics</h2>
+        <div class="rt-metrics">
+            <div>Confirmed temporary <strong>{{ analytics.temporary }}</strong></div>
+            <div>Confirmed permanent <strong>{{ analytics.permanent }}</strong></div>
+        </div>
+        <div class="rt-charts">
+            {% for title, rows in analytics.charts %}
+                <section class="rt-chart"><h3>{{ title }}</h3>
+                    <ul>{% for label, count, maximum in rows %}
+                        <li><span>{{ label }}</span><meter min="0" max="{{ maximum|unlocalize }}" value="{{ count|unlocalize }}" aria-label="{{ label }}"></meter><strong>{{ count }}</strong></li>
+                    {% empty %}<li>No confirmed transfers recorded.</li>{% endfor %}</ul>
+                </section>
+            {% endfor %}
+        </div>
+    </section>
+</main>
+<script defer src="{% static 'js/classroom_transfer_workflow.js' %}?v=room-status-1"></script>
+{% endblock %}

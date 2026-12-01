@@ -219,8 +219,8 @@ html:has(.cm-dialog[open]){overflow:hidden}
 .cm-overlap-acknowledgement input{flex:none;margin-top:3px;accent-color:#007367}
 .cu-classroom-search{width:min(180px,100%);padding:7px 9px;border:1px solid #bdd8cd;border-radius:6px;font-size:12px}
 .cu-classroom-selection-head > .cm-selection-actions{margin-inline-start:auto;justify-content:flex-end}
-.cu-classroom-selection-head .cm-selection-actions :is(.cu-classroom-search,.cm-start,.cu-button){box-sizing:border-box;width:138px;max-width:100%;height:34px;min-height:34px;padding:5px 8px;font-size:12px;line-height:1.3}
-.cu-classroom-selection-head .cm-selection-actions :is(.cm-start,.cu-button){justify-content:center}
+.cu-classroom-selection-head .cm-selection-actions :is(.cu-classroom-search,.cm-menu > summary,.cu-button){box-sizing:border-box;width:138px;max-width:100%;height:34px;min-height:34px;padding:5px 8px;font-size:12px;line-height:1.3}
+.cu-classroom-selection-head .cm-selection-actions :is(.cm-menu > summary,.cu-button){justify-content:center}
 .cu-panel-head .cu-panel-actions .cm-start{box-sizing:border-box;min-height:40px;padding:0 16px;font-size:12.5px}
 .cu-classroom-selection-head .cm-selection-actions .cu-classroom-search:focus{border-color:#bdd8cd;outline:none;box-shadow:none}
 .cu-classroom-selection-head .cm-selection-actions .cu-classroom-search:focus-visible{outline:2px solid #595959;outline-offset:2px}

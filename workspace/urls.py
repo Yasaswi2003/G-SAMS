@@ -1,10 +1,15 @@
 from . import booking_workflow, booking_analytics, booking_notifications, booking_revisions, classroom_maintenance
 from django.urls import path,include
 from . import views,admin,class_utilization
-from . import room_utilization
+from . import classroom_transfer, classroom_transfer_requests, room_utilization
 from django.conf import settings
 
 urlpatterns = [
+    path('classroom_transfer', classroom_transfer.classroom_transfer, name='classroom_transfer'),
+    path('classroom_transfer/request', classroom_transfer_requests.request_action, name='classroom_transfer_request'),
+    path('classroom_transfer/faculty', classroom_transfer.transfer_faculty_search, name='classroom_transfer_faculty'),
+    path('classroom_transfer/timetable', classroom_transfer.transfer_timetable, name='classroom_transfer_timetable'),
+    path('classroom_transfer/occurrence', classroom_transfer.transfer_occurrence, name='classroom_transfer_occurrence'),
     path('classroom_maintenance', classroom_maintenance.manage, name='classroom_maintenance'),
     path('classroom_maintenance/schedule', classroom_maintenance.schedule, name='schedule_classroom_maintenance'),
     path('classroom_maintenance/reason', classroom_maintenance.reason, name='classroom_maintenance_reason'),

@@ -1,6 +1,6 @@
 /* Class Utilization - G-Seat Allocation System reference design.
    Loaded last on the Class Utilization page so it overrides earlier styles. */
-.cu-ref,.cu-timetable-modal,.cu-popup-page{
+.cu-ref,.cu-timetable-modal,:is(.cu-popup-page,.cu-compact-grid){
   --brand:#0B6E63; --brand-dk:#085A51; --brand-50:#E7F3F1;
   --bg:#F3F6F6; --card:#FFFFFF; --ink:#17242B; --muted:#5F6E75; --line:#DFE6E7; --soft:#F7FAFA;
   --available:#178A4C; --available-bg:#F4FBF7;
@@ -222,7 +222,7 @@ body:has(.cu-popup-page.cu-booking-open) .swal2-container.swal2-backdrop-show{
 .classroom-workspace .cb-popup-form:not(.cb-revision-form) .cb-duration button{padding:6px 12px}
 .classroom-workspace .cb-popup-form:not(.cb-revision-form) .cb-time-range{padding:7px;margin:8px 0}
 /* Weekly timetable inside the drawer (iframe popup page) */
-.cu-popup-page.cu-popup-page{background:var(--card);font-family:"Public Sans","Segoe UI",Arial,sans-serif;color:var(--ink)}
+.cu-popup-page.cu-popup-page,.cu-compact-grid{background:var(--card);font-family:"Public Sans","Segoe UI",Arial,sans-serif;color:var(--ink)}
 .cu-popup-page.cu-popup-page .cu-panel .cu-panel-head{padding:6px 20px!important;margin:0!important;min-height:0!important;display:flex;flex-flow:row wrap;align-items:center;justify-content:space-between!important;gap:8px 16px}
 .cu-popup-page .cu-panel-head .cu-timetable-room-meta{margin:0;color:var(--muted)}
 .cu-popup-page.cu-popup-page .cu-panel .cu-panel-head .cu-button{height:32px!important;min-height:0!important;padding:0 12px!important;font-size:.82rem!important}
@@ -234,17 +234,17 @@ body:has(.cu-popup-page.cu-booking-open) .swal2-container.swal2-backdrop-show{
 .cu-popup-page .cu-weekend-bar{padding:4px 20px;background:var(--card);border-color:var(--line);gap:4px 12px;flex-wrap:wrap}
 .cu-popup-page .cu-hours-control{margin-left:auto}
 .cu-popup-page .cu-hours-control select{height:30px;padding:0 8px}
-.cu-popup-page .cu-grid-wrap{padding-top:4px}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid-wrap{padding-top:4px}
 .cu-popup-page .cu-panel{padding-top:0}
 .cu-popup-page .cu-calendar-missing:not([role="alert"]){margin:4px 20px;padding:0}
-.cu-popup-page .cu-grid-wrap{padding:8px 20px 16px;overflow-x:auto}
-.cu-popup-page .cu-grid{border-collapse:separate;border-spacing:3px;font-size:.75rem}
-.cu-popup-page .cu-grid thead th{background:none;border:0;color:var(--muted);font-weight:600;padding:2px}
-.cu-popup-page .cu-grid .cu-day-pill{background:none;color:var(--muted);font-weight:600;font-size:.75rem}
-.cu-popup-page .cu-grid .cu-day-date{background:none;color:var(--muted);font-size:.7rem}
-.cu-popup-page .cu-grid tbody th{background:none;border:0;color:var(--muted);font-weight:600}
-.cu-popup-page .cu-grid td{height:34px;padding:2px;border:0;border-radius:5px;background:var(--soft);text-align:center;font-weight:600}
-.cu-popup-page .cu-grid td:has(> .cu-cell-inner > .cu-slot-available:only-child){background:var(--soft)}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid-wrap{padding:8px 20px 16px;overflow-x:auto}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid{border-collapse:separate;border-spacing:3px;font-size:.75rem}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid thead th{background:none;border:0;color:var(--muted);font-weight:600;padding:2px}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid .cu-day-pill{background:none;color:var(--muted);font-weight:600;font-size:.75rem}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid .cu-day-date{background:none;color:var(--muted);font-size:.7rem}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid tbody th{background:none;border:0;color:var(--muted);font-weight:600}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid td{height:34px;padding:2px;border:0;border-radius:5px;background:var(--soft);text-align:center;font-weight:600}
+:is(.cu-popup-page,.cu-compact-grid) .cu-grid td:has(> .cu-cell-inner > .cu-slot-available:only-child){background:var(--soft)}
 .cu-popup-page .cu-grid .cu-slot-available:only-child{background:transparent;border:0;color:var(--muted);min-height:34px;border-radius:5px}
 .cu-popup-page .cu-grid .cu-slot-available:only-child:hover{background:var(--brand-50);color:var(--brand)}
 .cu-popup-page .cu-grid .cu-slot-available i{display:none}

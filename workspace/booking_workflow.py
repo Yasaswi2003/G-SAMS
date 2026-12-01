@@ -145,7 +145,7 @@ def slot(data, existing=None, reserve_pending=True, *, allowed_campus=None):
     if semester not in cu._load_semester_choices():
         raise ValueError('Timetable data for this academic term is unavailable.')
     schedules = cu._load_timetable(
-        semester, by_key, aliases, room_key=room['key'], occupancy_only=True)
+        semester, by_key, aliases, room_key=room['key'], occupancy_only=True, week_start=day)
     for row in schedules:
         matching = row['room_key'] == room['key']
         # Unresolved master rows are conservatively treated as occupied if their room alias matches.

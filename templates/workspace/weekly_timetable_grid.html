@@ -1,0 +1,146 @@
+<div class="cu-grid-wrap">
+            <table class="cu-grid">
+                <thead>
+                    <tr>
+                        <th scope="col">
+                            <i class="bx bx-time-five" style="font-size:14px;opacity:.7;"></i><br>
+                            <span style="font-size:9px;letter-spacing:.06em;">TIME</span>
+                        </th>
+                        {% for header in day_headers %}
+                        <th scope="col" class="{% if header.is_holiday %}cu-official-holiday{% endif %}{% if header.is_today %} cu-day-today{% endif %}"{% if header.is_today %} aria-current="date"{% endif %}>
+                            <div class="cu-day-pill" data-calendar-date="{{ header.iso_date }}">{{ header.day }}</div>
+                            {% if header.iso_date in maintenance_selection_days %}
+                            <label class="cm-day-control" hidden><input type="checkbox" data-cm-day="{{ header.iso_date }}" aria-label="Select all eligible slots on {{ header.day }} {{ header.date }}"> Select all</label>
+                            {% endif %}
+                            <div><span class="cu-day-date">{{ header.date }}</span></div>{% for holiday in header.holidays %}<span class="cu-public-holiday-heading"><i class="bx bx-calendar-event" aria-hidden="true"></i><strong>PUBLIC HOLIDAY</strong><b>{{ holiday.name|upper }}</b><small>{{ holiday.date|date:'d F Y' }}</small></span>{% endfor %}
+                        </th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in grid_rows %}
+                    <tr>
+                        <th scope="row"{% if transfer_mode %} aria-label="{{ row.start_time }} to {{ row.end_time }}"{% endif %}>
+                            <div class="cu-time-label">
+                                <span class="cu-time-hr">{{ row.display_start|default:row.start_time }}</span>
+                                <span class="cu-time-sep">to</span>
+                                <span class="cu-time-hr">{{ row.display_end|default:row.end_time }}</span>
+                            </div>
+                        </th>
+                        {% for cell in row.cells %}
+                        <td data-day="{{ cell.day }}"{% if cell.maintenance_focus_start %} id="maintenance-focus"{% endif %}{% if booking_role == 'ADMIN' and selected_room_key and not maintenance_picker %} data-cm-date="{{ cell.booking_date }}"{% endif %} class="{% if cell.highlighted or cell.maintenance_focused %}cu-selected-booking-period{% endif %} {% if cell.is_holiday %}cu-official-holiday{% endif %}{% if cell.has_maintenance %} cm-maintenance-cell{% endif %}" style="position:relative;">
+                            {% if cell.holiday_message %}<div class="cu-holiday-message" role="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4m8-4v4M3 10h18M3 3l18 18M21 15V6a2 2 0 0 0-2-2H9M5 4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2"/></svg><span>Public Holiday &ndash; No classroom bookings available</span></div>{% endif %}
+                            <div class="cu-cell-inner">
+                            {% if cell.maintenance_available %}
+                            <label class="cm-slot-control" hidden><input type="checkbox" data-cm-slot data-id="open:{{ cell.booking_date }}:{{ row.start_time }}" data-date="{{ cell.booking_date }}" data-start="{{ row.start_time }}" data-end="{{ row.end_time }}" aria-label="Select {{ cell.day }} {{ row.start_time }} to {{ row.end_time }} for maintenance"> BOOK</label>
+                            {% endif %}
+                            {% if cell.has_maintenance %}<span class="cm-slot-label"><i class="bx bx-wrench" aria-hidden="true"></i> Under Maintenance</span>{% endif %}
+
+                            <!-- Scheduled classes from the master timetable -->
+                            {% for class in cell.events %}
+                            {% if transfer_mode %}
+                            <button type="button" class="cu-slot-available" data-transfer-class="{{ class.transfer_token }}"
+                                aria-label="Transfer {{ class.subject_name }} ({{ class.subject_code }}) on {{ cell.day }}, {{ class.timing }}">
+                                <span class="ct-slot-subject">{{ class.subject_name }}</span>
+                                <span class="ct-slot-code">{{ class.subject_code }}</span>
+                                {% if transfer_workflow %}
+                                <span>{{ class.timing }}</span><span>{{ class.original }}</span>
+                                {% if class.section or class.semester %}<span>{% if class.section %}Section {{ class.section }}{% endif %}{% if class.semester %} · Semester {{ class.semester }}{% endif %}</span>{% endif %}
+                                <span class="ct-slot-action">Select period</span>
+                                {% else %}<span class="ct-slot-action">+TRANSFER</span>{% endif %}
+                            </button>
+                            {% else %}
+                            <button type="button" class="cu-slot-booked cu-category-slot cu-category-{{ maintenance_room.category_key }}{% if class.elapsed %} cu-slot-passed{% endif %}"
+                                data-kind="class"
+                                data-title="{{ class.subject_name }}"
+                                data-teacher="{{ class.instructor_name|default:'Not provided' }}"
+                                data-teacher-id="{{ class.instructor_id|default:'Not provided' }}"
+                                data-teacher-email="{{ class.instructor_email|default:'Not provided' }}"
+                                data-subject-code="{{ class.subject_code|default:'Not provided' }}"
+                                data-subject-name="{{ class.subject_name|default:'Not provided' }}"
+                                data-room="{{ class.room_name }} ({{ class.room_code }})"
+                                data-campus="{{ class.campus }}"
+                                data-building="{{ class.building }}"
+                                data-day="{{ cell.day }}"
+                                data-date="{{ cell.booking_date }}"
+                                data-time="{{ class.start_time }}â€“{{ class.end_time }}"
+                                data-status="{% if class.transferred %}Transferred{% else %}Scheduled Class{% endif %}"
+                                title="{{ class.subject_code }} - {{ class.instructor_name }}. Click for full details."
+                                aria-label="View details: {{ class.subject_code }}, {{ class.instructor_name }}">
+                                <span class="cu-slot-dot"></span>
+                                <span class="cu-slot-content"><span class="cu-slot-code">{{ class.subject_code|default:'Class' }}</span><span class="cu-slot-faculty">{{ class.instructor_name|default:'Faculty not provided' }}</span>{% if class.transferred %}<span class="cu-transferred-badge">Transferred</span>{% endif %}</span>
+                                <i class="bx bx-info-circle cu-slot-view-hint"></i>
+                            </button>
+                            {% endif %}
+                            {% endfor %}
+
+                            <!-- User classroom bookings -->
+                            {% for booking in cell.bookings %}
+                            <button type="button" class="cu-slot-booked cu-slot-user-booking cu-category-slot cu-category-{{ booking.category_key }} cu-status-{{ booking.status }}{% if booking.elapsed %} cu-slot-passed{% endif %}"
+                                data-kind="booking"
+                                data-booking-id="{{ booking.id }}"
+                                data-room-key="{{ booking.room_key }}"
+                                data-title="{{ booking.title }}"
+                                data-teacher="{{ booking.teacher_name }}"
+                                data-teacher-id="{{ booking.teacher_id }}"
+                                data-teacher-email="{{ booking.teacher_email }}"
+                                data-subject-code="{{ booking.subject_code }}"
+                                data-subject-name="{{ booking.subject_name }}"
+                                data-room="{{ booking.room_name }} ({{ booking.room_code }})"
+                                data-purpose="{{ booking.purpose }}"
+                                data-details="{{ booking.details }}"
+                                data-day="{{ booking.weekday }}"
+                                data-date="{{ booking.booking_date }}"
+                                data-time="{{ booking.start_time }}â€“{{ booking.end_time }}"
+                                data-duration="{{ booking.duration_hours }} hour{{ booking.duration_hours|pluralize }}"
+                                data-campus="{{ booking.campus }}"
+                                data-building="{{ booking.building }}"
+                                data-status="{{ booking.status_label }}"
+                                data-status-raw="{{ booking.status }}"
+                                data-can-review="{% if booking.can_review %}1{% else %}0{% endif %}"
+                                data-review-comment="{{ booking.review_comment }}"
+                                data-reviewer="{{ booking.reviewed_by }}"
+                                data-reviewed-at="{{ booking.reviewed_at }}"
+                                data-admin-comment="{{ booking.admin_comment }}"
+                                title="{{ booking.get_status_display|default:booking.status_label }} - {{ booking.teacher_name }}. Click for full details."
+                                aria-label="View details: {{ booking.subject_code }}, {{ booking.teacher_name }}, {{ booking.status_label }}">
+                                <span class="cu-slot-dot"></span>
+                                <span class="cu-slot-content"><span class="cu-slot-code">{{ booking.subject_code|default:'Classroom booking' }}</span><span class="cu-slot-faculty">{{ booking.teacher_name|default:'Faculty not provided' }}</span><span class="cu-slot-state">{% if booking.status == 'pending' %}Pending ? On hold{% elif booking.status == 'changes_requested' %}Changes Requested{% else %}{{ booking.status_label }}{% endif %}</span></span>
+                                <i class="bx bx-info-circle cu-slot-view-hint"></i>
+                            </button>
+                            {% endfor %}
+
+                            <!-- GREEN COLOR: Available Classroom Slot -->
+                            {% if not transfer_mode %}
+                            {% if cell.elapsed %}
+                                {% if not cell.events and not cell.bookings and not cell.is_holiday and not cell.has_maintenance %}
+                                <span class="cu-no-availability">Vacant</span>
+                                {% endif %}
+                            {% elif cell.free_rooms %}
+                                {% if can_book and cell.booking_hours_visible %}
+                                <button type="button" class="cu-slot-available"
+                                    data-free-room-indexes="{{ cell.free_room_indexes_json }}"
+                                    data-day="{{ cell.day }}"
+                                    data-date="{{ cell.booking_date }}"
+                                    data-start="{{ row.start_time }}"
+                                    data-end="{{ row.end_time }}"
+                                    aria-label="Book available classroom">
+                                    <i class="bx bx-plus-circle"></i>
+                                    <span>{% if cell.has_held_requests %}BOOK ANOTHER ROOM{% else %}BOOK{% endif %}</span>
+                                </button>
+                                {% else %}
+                                <span class="cu-no-availability">Available (view only)</span>
+                                {% endif %}
+                            {% elif not cell.events and not cell.bookings and not cell.is_holiday and not cell.has_maintenance %}
+                                {% if cell.has_pending_holds %}<span class="cu-hold-indicator">On hold &mdash; Pending HOD approval</span>{% elif cell.has_approved_bookings %}<span class="cu-booked-indicator">Booked &mdash; Approved reservation</span>{% else %}<span class="cu-no-availability">No room</span>{% endif %}
+                            {% endif %}
+
+                            {% endif %}
+                            </div>{# /cu-cell-inner #}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>

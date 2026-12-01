@@ -596,6 +596,58 @@ class TimeTableMaster(models.Model):
         db_table = "TIME_TABLE_MASTER"
 
 
+class ClassroomTransferRequest(models.Model):
+    effective_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    transfer_type = models.CharField(max_length=12, blank=True)
+    status = models.CharField(max_length=24, default='draft', db_index=True)
+    faculty_id = models.CharField(max_length=50, blank=True)
+    faculty_name = models.CharField(max_length=500, blank=True)
+    department = models.CharField(max_length=300, blank=True)
+    subject = models.CharField(max_length=220, blank=True)
+    campus = models.CharField(max_length=50, blank=True)
+    destination_key = models.CharField(max_length=250, blank=True)
+    data = models.JSONField(default=dict)
+    audit = models.JSONField(default=list)
+    initiated_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ('-created_at', '-pk')
+
+
+class ClassroomTransfer(models.Model):
+    request = models.ForeignKey(
+        ClassroomTransferRequest, null=True, blank=True, on_delete=models.PROTECT, related_name='occurrences',
+    )
+    occurrence_key = models.CharField(max_length=64)
+    master_timetable_id = models.IntegerField()
+    class_date = models.DateField(db_index=True)
+    from_time = models.TimeField()
+    to_time = models.TimeField()
+    faculty_id = models.CharField(max_length=50)
+    faculty_name = models.CharField(max_length=500)
+    subject_code = models.CharField(max_length=50)
+    subject_name = models.CharField(max_length=150)
+    original_room_key = models.CharField(max_length=250)
+    destination_room_key = models.CharField(max_length=250)
+    original_location = models.TextField()
+    destination_location = models.TextField()
+    purpose = models.CharField(max_length=1000)
+    transferred_by = models.ForeignKey(
+        User, null=True, on_delete=models.SET_NULL, related_name='classroom_transfers',
+    )
+    transferred_by_label = models.CharField(max_length=500)
+    transferred_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('-transferred_at', '-pk')
+        constraints = [models.UniqueConstraint(
+            fields=('class_date', 'occurrence_key'), name='one_transfer_per_class_occurrence',
+        )]
+
+
 
 class ClassroomBookingHistory(models.Model):
     booking = models.ForeignKey(ClassroomBooking, on_delete=models.CASCADE, related_name='history')

@@ -470,6 +470,7 @@
   function bindSelection(region) {
     const start=region.querySelector('[data-cm-start]'), bar=region.querySelector('[data-cm-selection-bar]');
     if(!start||!bar)return;
+    const actions=start.closest('[data-cm-actions]');
     const undo = bar.querySelector('[data-cm-finish="undo"]');
     const mode=region.dataset.cmMode, timetable=mode==='timetable';
     const storageKey='maintenance-selection:'+region.dataset.room;
@@ -549,7 +550,7 @@
       for(const card of pickedCards.keys()){card.classList.remove('cm-card-chosen');card.parentElement.replaceWith(card);}
       pickedCards.clear();pickedSlots.clear();
       if(whole)whole.checked=false;
-      synchronize();start.focus();
+      synchronize();(actions?.querySelector('summary') || start).focus();
     }
     for(const card of cards)card.addEventListener('click',event=>{
       if(!active)return;
@@ -577,9 +578,21 @@
     start.addEventListener('click',()=>{
       const menu=start.closest('details');
       if(menu)menu.open=false;
-      if(active)return;
+      if(active){(actions?.querySelector('summary') || start).focus();return;}
       activate();
     });
+    if(actions){
+      document.addEventListener('click',event=>{
+        if(!actions.contains(event.target))actions.open=false;
+      });
+      actions.addEventListener('keydown',event=>{
+        if(event.key==='Escape'&&actions.open){
+          event.preventDefault();
+          actions.open=false;
+          actions.querySelector('summary').focus();
+        }
+      });
+    }
     bar.querySelector('[data-cm-cancel]').addEventListener('click',cancel);
     region.querySelector('[data-cm-exit]')?.addEventListener('click',()=>{active=false;saveDraft();});
     undo?.addEventListener('click', () => finishMaintenance(undo, uncheckedRooms()));

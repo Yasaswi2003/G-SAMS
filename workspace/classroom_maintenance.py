@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from .booking_workflow import lock_bookings, role
-from .models import ClassroomBooking, ClassroomMaintenance, ClassroomMaintenanceReason, ClassroomMaintenanceRoom, ClassroomMaintenanceWindow
+from .models import ClassroomBooking, ClassroomMaintenance, ClassroomMaintenanceReason, ClassroomMaintenanceRoom, ClassroomMaintenanceWindow, ClassroomTransfer
 
 
 DEFAULT_REASONS = (
@@ -308,27 +308,27 @@ def affected_bookings(affected, windows, catalog):
                            'room': room['room_name'], 'status': booking.get_status_display(),
                            'blocking': booking.status in ('hod_approved','confirmed'), 'on_hold': booking.status=='pending'})
     terms = {}
+    transfers_by_date = defaultdict(list)
+    for transfer in ClassroomTransfer.objects.filter(class_date__in=by_date):
+        transfers_by_date[transfer.class_date].append(transfer)
     semesters = cu._load_semester_choices()
     for day,spans in by_date.items():
         term = cu.get_current_semester(day)
         if term not in terms:
             if term not in semesters:
                 raise ValueError(f'Timetable data is unavailable for {term}. Maintenance overlaps cannot be reviewed.')
-            terms[term] = []
-            for row in cu._load_timetable(term,by_key,aliases):
-                if row['room_key'] in keys:
-                    terms[term].append(row)
-                elif not row['room_key']:
-                    alias = (cu._normalise(row['campus']),cu._normalise(row['room_code']))
-                    for key in sorted(aliases.get(alias,set()) & keys):
-                        terms[term].append({**row,'room_name':by_key[key]['room_name']})
-        for row in terms[term]:
+            terms[term] = cu._load_timetable(term, by_key, aliases)
+        for row in cu.apply_room_transfers(terms[term], transfers_by_date[day], by_key):
             if day == now.date() and row['end_minutes'] <= cu._minutes(now.time()):
                 continue
             if row['weekday']==cu.DAYS[day.weekday()] and any(row['start_minutes']<cu._minutes(end) and row['end_minutes']>cu._minutes(start) for start,end in spans):
-                result.append({'reference': 'Class', 'date': day.isoformat(), 'start': row['start_time'],
-                               'end': row['end_time'],'faculty': row['instructor_name'],'room': row['room_name'],
-                               'status': 'Scheduled class', 'blocking': True})
+                matching_keys = {row['room_key']} if row['room_key'] else aliases.get(
+                    (cu._normalise(row['campus']), cu._normalise(row['room_code'])), set(),
+                )
+                for key in sorted(matching_keys & keys):
+                    result.append({'reference': 'Class', 'date': day.isoformat(), 'start': row['start_time'],
+                                   'end': row['end_time'],'faculty': row['instructor_name'],'room': by_key[key]['room_name'],
+                                   'status': 'Scheduled class', 'blocking': True})
     return sorted(result, key=lambda item:(item['date'],item['start'],item['room'],str(item['reference'])))
 
 

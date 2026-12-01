@@ -3,6 +3,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from hashlib import sha256
 
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, transaction
@@ -14,7 +15,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from usermanagement.models import User, UserGroups, ResearchFaculty
-from .models import ClassroomBooking, RoomMaster, TimeTableMaster
+from .models import ClassroomBooking, ClassroomTransfer, RoomMaster, TimeTableMaster
 
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -308,14 +309,18 @@ def _load_semester_choices():
     return _semester_choices(values)
 
 
-def _load_room_catalog():
-    records = RoomMaster.objects.using(GITAM_DATABASE).filter(
+def active_master_rooms():
+    return RoomMaster.objects.using(GITAM_DATABASE).filter(
         is_active=True
     ).exclude(
         room_status__iexact="D"
     ).exclude(
         current_status__iexact="D"
-    ).values(
+    )
+
+
+def _load_room_catalog():
+    records = active_master_rooms().values(
         "room_code", "room_name", "building_code", "building_name", "campus_code",
         "capacity", "room_status", "current_status", "room_type", "room_category",
         "theory_lab", "room_number", "floor_code",
@@ -334,9 +339,8 @@ def _campus_filter_options(rooms, campus_codes, selected=''):
     return sorted(labels.values(), key=str.casefold)
 
 
-def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, room_key=None,
-                    room_keys=None, occupancy_only=False):
-    rows = TimeTableMaster.objects.using(GITAM_DATABASE).annotate(
+def active_timetable_rows(semester):
+    return TimeTableMaster.objects.using(GITAM_DATABASE).annotate(
         semester_key=Upper(Trim("sem_flag")),
         status_key=Upper(Trim("status_flag")),
     ).filter(
@@ -344,6 +348,60 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
     ).filter(
         Q(status_key="A") | Q(status_key=semester)
     )
+
+
+def apply_room_transfers(schedules, transfers, room_by_key):
+    if not transfers:
+        return schedules
+    by_occurrence = {transfer.occurrence_key: transfer for transfer in transfers}
+    result = []
+    for row in schedules:
+        transfer = by_occurrence.get(row.get('occurrence_key'))
+        if transfer is None:
+            result.append(row)
+            continue
+        if not transfer.destination_room_key:
+            result.append({
+                **row, 'room_key': '', 'room_code': '', 'room_name': 'Classroom reassignment required',
+                'room_master_match': False, 'transferred': True,
+            })
+            continue
+        room = room_by_key.get(transfer.destination_room_key)
+        if room is None:
+            result.append(row)
+            continue
+        result.append({
+            **row, 'campus': room['campus'], 'campus_key': room['campus_key'],
+            'building': room['building'], 'building_key': room['building_key'],
+            'room_code': room['room_code'], 'room_name': room['room_name'],
+            'room_key': room['key'], 'room_type_label': room['room_type_label'],
+            'room_master_match': True, 'transferred': True,
+        })
+    return result
+
+
+def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, room_key=None,
+                    room_keys=None, occupancy_only=False, week_start=None, faculty_id=None):
+    if week_start is not None:
+        monday = week_start - timedelta(days=week_start.weekday())
+        transfers = list(ClassroomTransfer.objects.filter(
+            class_date__range=(monday, monday + timedelta(days=6)),
+        ))
+        if transfers:
+            schedules = _load_timetable(
+                semester, room_by_key, aliases, teacher_email_map, faculty_id=faculty_id,
+            )
+            schedules = apply_room_transfers(schedules, transfers, room_by_key)
+            scope = {room_key} if room_key is not None else room_keys
+            if scope:
+                schedules = [row for row in schedules if row['room_key'] in scope]
+            if occupancy_only:
+                return [row for row in schedules if row['room_key']]
+            return schedules
+
+    rows = active_timetable_rows(semester)
+    if faculty_id:
+        rows = rows.alias(faculty_key=Upper(Trim('empid'))).filter(faculty_key=_normalise(faculty_id))
     if room_key is not None:
         campus = room_by_key[room_key]['campus_key']
         room_numbers = [number for (alias_campus, number), keys in aliases.items() if alias_campus == campus and room_key in keys]
@@ -453,20 +511,27 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
             "end_minutes": end_minutes,
             "start_time": formatted_times[start],
             "end_time": formatted_times[end],
+            "exact_start": start.isoformat(),
+            "exact_end": end.isoformat(),
             "duration_minutes": end_minutes - start_minutes,
         }
-        signature = tuple(
+        signature = (schedule['room_key'] or location, schedule['exact_start'], schedule['exact_end']) + tuple(
             signature_value(schedule[field])
             for field in (
-                "campus", "building", "room_code", "subject_code", "subject_name",
+                "subject_code", "subject_name",
                 "course_code", "section", "semester", "batch", "branch_code",
                 "degree_code", "dept_code", "college_code", "instructor_id",
-                "instructor_name", "weekday", "start_minutes", "end_minutes",
+                "instructor_name", "weekday",
             )
         )
         if signature in seen:
             continue
         seen.add(signature)
+        # The room grid renders a shared class once even when the master lists
+        # separate sections in the same room for that faculty, subject and time.
+        occurrence = [semester, signature[0], day, _normalise(schedule['instructor_id']),
+                      _normalise(schedule['subject_code']), schedule['exact_start'], schedule['exact_end']]
+        schedule['occurrence_key'] = sha256(json.dumps(occurrence).encode()).hexdigest()
         schedules.append(schedule)
 
     if occupancy_only:
@@ -749,6 +814,15 @@ def class_utilization(request):
     if selected_period in {"past", "next"}:
         period_date += timedelta(days=week_offsets[selected_period] - today.weekday())
     reference_day = selected_date or period_date
+    preview_periods = []
+    if selected_date and request.GET.get('room') in room_by_key and active_role in ('ADMIN', 'DOI'):
+        for span in request.GET.get('transfer_preview', '').split(',')[:24]:
+            if re.fullmatch(r'\d{2}:\d{2}-\d{2}:\d{2}', span):
+                try:
+                    start, end = (time.fromisoformat(value) for value in span.split('-'))
+                except ValueError:
+                    continue
+                preview_periods.append((_minutes(start), _minutes(end)))
     week_start = reference_day - timedelta(days=reference_day.weekday())
     week_end = week_start + timedelta(days=6)
     from .holidays import closures_on, day_annotations, year_available
@@ -779,7 +853,7 @@ def class_utilization(request):
         try:
             schedules = _load_timetable(
                 filters["selected_semester"], master_room_by_key, master_room_aliases,
-                teacher_emails, **timetable_scope
+                teacher_emails, week_start=week_start, **timetable_scope
             )
         except (DatabaseError, KeyError, TypeError, ValueError):
             data_errors.append("The selected timetable term could not be loaded.")
@@ -790,9 +864,12 @@ def class_utilization(request):
     schedules = [row for row in schedules if row.get('room_key') in room_by_key]
     timetabled_room_keys = {row["room_key"] for row in schedules}
     card_schedules = schedules
-    if not scoped_room and filters['selected_semester'] != get_current_semester(today):
+    if not scoped_room and (filters['selected_semester'] != get_current_semester(today)
+                            or not week_start <= today <= week_end):
         try:
-            card_schedules = _load_timetable(get_current_semester(today),room_by_key,room_aliases,teacher_emails)
+            card_schedules = _load_timetable(
+                get_current_semester(today), room_by_key, room_aliases, teacher_emails, week_start=today,
+            )
         except (DatabaseError, KeyError, TypeError, ValueError):
             card_schedules = []
             data_errors.append('Current room availability could not be fully checked.')
@@ -1086,7 +1163,13 @@ def class_utilization(request):
             grid_row["cells"].append({
                 "day": day,
                 **day_info,
-                "highlighted": bool(selected_booking and day == DAYS[selected_booking.booking_date.weekday()] and _minutes(selected_booking.from_time) < (hour+1)*60 and _minutes(selected_booking.to_time) > hour*60),
+                "highlighted": (
+                    bool(selected_booking and day == DAYS[selected_booking.booking_date.weekday()]
+                         and _minutes(selected_booking.from_time) < (hour + 1) * 60
+                         and _minutes(selected_booking.to_time) > hour * 60)
+                    or bool(preview_periods and day == DAYS[selected_date.weekday()]
+                            and any(start < (hour + 1) * 60 and end > hour * 60 for start, end in preview_periods))
+                ),
                 "maintenance_focused": bool(selected_maintenance and booking_date == selected_maintenance.date
                                             and _minutes(selected_maintenance.start) < (hour+1)*60
                                             and _minutes(selected_maintenance.end) > hour*60),

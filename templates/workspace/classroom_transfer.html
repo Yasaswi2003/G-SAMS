@@ -1,0 +1,133 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-44">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-30">
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-45">
+<link rel="stylesheet" href="{% static 'user/css/classroom_transfer.css' %}?v=compact-fields-2">
+{% endblock %}
+{% block body %}
+<main class="classroom-design cu-page cm-manage ct-page" id="room-transfer"
+      data-faculty-url="{% url 'classroom_transfer_faculty' %}"
+      data-timetable-url="{% url 'classroom_transfer_timetable' %}"
+      data-occurrence-url="{% url 'classroom_transfer_occurrence' %}">
+    <div class="cm-manage-hero">
+        <h1>Transfer Room</h1>
+        <div class="ct-links">
+            <a class="cm-primary" href="{% url 'class_utilization' %}">Class Utilization</a>
+            <a class="cm-primary" href="#transfer-history">Transfer History</a>
+        </div>
+    </div>
+    <section class="cm-manage-card" aria-label="Faculty details">
+        <form id="ct-faculty" class="cm-filters">
+            {% csrf_token %}
+            <div class="ct-faculty-search">
+                <label for="ct-empid">EMP ID</label>
+                <input id="ct-empid" name="empid" maxlength="100" autocomplete="off" required
+                       placeholder="Search by EMP ID or name" role="combobox" aria-autocomplete="list"
+                       aria-expanded="false" aria-controls="ct-faculty-results">
+                <ul id="ct-faculty-results" role="listbox" aria-label="Matching faculty" hidden></ul>
+                <span id="ct-faculty-search-status" class="ct-search-status" role="status"></span>
+            </div>
+            <label>Faculty name<input name="faculty" readonly></label>
+            <label>Email ID<input name="email" readonly></label>
+            <label>Phone number<input name="phone" readonly></label>
+            <label>Subject<select name="subject" disabled><option value="">Select a subject</option></select></label>
+            <button type="submit">Find faculty</button>
+        </form>
+        <p id="ct-timetable-status" role="status"></p>
+        <nav id="ct-week" class="cu-week-nav" aria-label="Weekly timetable navigation" hidden>
+            <button type="button" data-week="previous">&larr; Previous Week</button>
+            <button type="button" data-week="current">Current Week</button>
+            <button type="button" data-week="next">Next Week &rarr;</button>
+            <strong id="ct-week-range"></strong>
+        </nav>
+        <div class="cu-compact-grid">
+            <div class="ct-schedule-period">
+                <span><i class="bx bx-calendar" aria-hidden="true"></i> Monday to Friday</span>
+                <span>Working hours (08:00 &ndash; 16:00)</span>
+            </div>
+            <div id="ct-grid"></div>
+        </div>
+    </section>
+
+    <dialog id="ct-picker" class="cm-dialog ct-picker" aria-labelledby="ct-picker-title">
+        <div class="ct-picker-head">
+            <h2 id="ct-picker-title">Choose a new classroom</h2>
+            <button type="button" id="ct-close" aria-label="Close classroom picker">&times;</button>
+        </div>
+        <p id="ct-picker-status" role="status"></p>
+        <form id="ct-destination" hidden>
+            <div class="ct-class-context">
+                <strong id="ct-class-subject"></strong>
+                <span id="ct-time"></span>
+                <span><strong>Original classroom</strong> <span id="ct-original"></span></span>
+            </div>
+            <div class="cm-filters ct-location">
+                <label>Building<select name="building" required></select></label>
+                <label>Floor<select name="floor" required></select></label>
+            </div>
+            <fieldset id="ct-room-group" hidden>
+                <legend id="ct-room-count">Available classrooms</legend>
+                <div id="ct-rooms" class="ct-rooms"></div>
+                <details id="ct-unavailable" hidden>
+                    <summary id="ct-unavailable-label">Show unavailable rooms</summary>
+                    <div id="ct-unavailable-rooms" class="ct-rooms"></div>
+                </details>
+            </fieldset>
+            <div id="ct-purpose" class="ct-purpose" hidden>
+                <label>Reason category
+                    <select name="category">
+                        <option value="">Select a reason category</option>
+                        <option>Classroom maintenance</option><option>Classroom capacity issue</option>
+                        <option>Technical issues</option><option>Administrative requirements</option>
+                        <option>Other</option>
+                    </select>
+                </label>
+                <label>What is the reason for transferring this class?
+                    <textarea name="purpose" rows="3" maxlength="1000" required></textarea>
+                </label>
+            </div>
+            <footer class="ct-picker-footer">
+                <div id="ct-selection" role="status">
+                    <strong id="ct-proposed">Select a classroom</strong>
+                    <span id="ct-verified" hidden>Available for the full class time</span>
+                </div>
+                <button type="submit" id="ct-review" disabled>Review transfer</button>
+            </footer>
+        </form>
+    </dialog>
+
+    <section id="transfer-history" class="cm-manage-card ct-history" aria-labelledby="ct-history-title">
+        <h2 id="ct-history-title">Transfer History</h2>
+        <div class="cm-table-wrap">
+            <table class="cm-table">
+                <thead><tr><th>Faculty / EMP ID</th><th>Subject</th><th>Original room</th><th>New room</th>
+                    <th>Class date and time</th><th>Purpose</th><th>Transferred by</th><th>Transfer date</th></tr></thead>
+                <tbody id="ct-history-rows">
+                {% for entry in history %}
+                    <tr>
+                        <td>{{ entry.faculty_name }}<br>{{ entry.faculty_id }}</td>
+                        <td>{{ entry.subject_name }}<br>{{ entry.subject_code }}</td>
+                        <td>{{ entry.original_location }}</td><td>{{ entry.destination_location }}</td>
+                        <td>{{ entry.class_date|date:'d M Y' }}<br>{{ entry.from_time|time:'H:i' }}&ndash;{{ entry.to_time|time:'H:i' }}</td>
+                        <td>{{ entry.purpose|linebreaksbr }}</td><td>{{ entry.transferred_by_label }}</td>
+                        <td>{{ entry.transferred_at|date:'d M Y H:i' }}</td>
+                    </tr>
+                {% empty %}<tr data-empty-history><td colspan="8">No classroom transfers recorded.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if history.has_other_pages %}
+        <nav aria-label="Transfer history pages" class="ct-week">
+            {% if history.has_previous %}<a href="?page={{ history.previous_page_number }}#transfer-history">Previous page</a>{% endif %}
+            <span>Page {{ history.number }} of {{ history.paginator.num_pages }}</span>
+            {% if history.has_next %}<a href="?page={{ history.next_page_number }}#transfer-history">Next page</a>{% endif %}
+        </nav>
+        {% endif %}
+    </section>
+</main>
+<script defer src="{% static 'js/classroom_transfer.js' %}?v=picker-1"></script>
+{% endblock %}

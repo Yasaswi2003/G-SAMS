@@ -282,7 +282,7 @@ class ClassroomBookingTests(SimpleTestCase):
         bookings.prefetch_related.return_value = bookings
         bookings.filter.return_value.exclude.return_value = []
         with patch("workspace.booking_workflow.visible", return_value=bookings), \
-                patch.object(ClassroomBooking.objects, "filter", return_value=Mock(only=Mock(return_value=[]))), \
+                patch.object(ClassroomBooking.objects, "filter", return_value=Mock(only=Mock(return_value=[]), values=Mock(return_value=[]))), \
                 patch.object(ClassroomBooking.objects, "select_related", return_value=Mock(filter=Mock(return_value=Mock(filter=Mock(return_value=Mock(exclude=Mock(return_value=[]))))))), \
                 patch("workspace.classroom_maintenance.window_map", return_value={}), \
                 patch("workspace.class_utilization.render", return_value=HttpResponse()) as render_page:
@@ -317,7 +317,7 @@ class ClassroomBookingTests(SimpleTestCase):
         bookings.prefetch_related.return_value = bookings
         bookings.filter.return_value.exclude.return_value = []
         with patch("workspace.booking_workflow.visible", return_value=bookings), \
-                patch.object(ClassroomBooking.objects, "filter", return_value=Mock(only=Mock(return_value=[]))), \
+                patch.object(ClassroomBooking.objects, "filter", return_value=Mock(only=Mock(return_value=[]), values=Mock(return_value=[]))), \
                 patch.object(ClassroomBooking.objects, "select_related", return_value=Mock(filter=Mock(return_value=Mock(filter=Mock(return_value=Mock(exclude=Mock(return_value=[]))))))), \
                 patch("workspace.classroom_maintenance.window_map", return_value={}), \
                 patch("workspace.class_utilization.render", return_value=HttpResponse()) as render_page:

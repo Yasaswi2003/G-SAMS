@@ -6,7 +6,7 @@
 <div class="cu-classroom-selection-head"><h2>Choose a classroom</h2>
 <div class="cm-selection-actions">
   <input type="search" class="cu-classroom-search" data-classroom-search aria-label="Search classrooms" placeholder="Search rooms">
-{% if booking_role == 'ADMIN' and floor_cards %}{% include 'workspace/maintenance_start_button.html' %}{% endif %}
+{% if floor_cards and booking_role == 'ADMIN' or floor_cards and booking_role == 'DOI' %}{% include 'workspace/classroom_actions.html' %}{% endif %}
 </div>
 </div>
 {% if booking_role == 'ADMIN' and floor_cards %}{% include 'workspace/maintenance_selection_bar.html' with date_range=True building_scope=True %}{% endif %}
@@ -39,7 +39,7 @@
     <div><h2>Choose a classroom</h2><p class="cu-selection-note">Availability now &middot; {{ availability_timestamp }}. Maintenance shown for {{ maintenance_date|date:'d M Y' }}. Select any classroom to inspect its weekly timetable.</p></div>
     <div class="cm-selection-actions">
       <input type="search" class="cu-classroom-search" data-classroom-search aria-label="Search classrooms" placeholder="Search classrooms">
-      {% if booking_role == 'ADMIN' and classroom_cards %}{% include 'workspace/maintenance_start_button.html' %}{% endif %}
+      {% if classroom_cards and booking_role == 'ADMIN' or classroom_cards and booking_role == 'DOI' %}{% include 'workspace/classroom_actions.html' %}{% endif %}
       <a class="cu-button cu-button-primary" href="{{ back_to_floors_url }}">Back to Floors</a>
     </div>
 </div>
