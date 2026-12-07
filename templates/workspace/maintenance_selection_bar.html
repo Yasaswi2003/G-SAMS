@@ -1,3 +1,27 @@
+{% load tz %}
+{% if transfer_selection %}
+<div class="cm-selection-bar" data-rt-toolbar hidden>
+    {% if transfer_timetable %}
+    <label>Faculty <input type="search" class="cu-classroom-search" data-rt-faculty placeholder="Name or employee ID"></label>
+    <label><input type="checkbox" data-rt-filter disabled> Show matches only</label>
+    <label data-rt-all-label hidden><input type="checkbox" data-rt-all> <span data-rt-all-text>Select all this week</span></label>
+    <button type="button" data-rt-range-toggle aria-expanded="false" aria-controls="rt-range-controls">Custom Date Range</button>
+    {% get_current_timezone as transfer_timezone %}
+    <div id="rt-range-controls" class="rt-range-controls" data-timezone="{{ transfer_timezone }}" hidden>
+        <label>From <input type="date" data-rt-range-from min="{{ today_iso }}" required></label>
+        <label>To <input type="date" data-rt-range-to min="{{ today_iso }}" required></label>
+        <span data-rt-range-status role="status"></span>
+    </div>
+    {% else %}
+    <p>Open a classroom to select its booked periods.</p>
+    {% endif %}
+    <span data-rt-count aria-live="polite"></span>
+    <div class="cm-selection-actions">
+        <button type="button" data-rt-cancel>Cancel</button>
+        <button type="button" class="cm-primary" data-rt-proceed disabled>Proceed</button>
+    </div>
+</div>
+{% else %}
 <div class="cm-selection-bar" data-cm-selection-bar hidden>
     {% if undo_token %}
     <p>Uncheck the classrooms you want to release from maintenance.</p>
@@ -19,3 +43,4 @@
     </div>
     {% endif %}
 </div>
+{% endif %}

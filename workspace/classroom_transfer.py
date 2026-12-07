@@ -8,7 +8,7 @@ from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.paginator import Paginator
 from django.db import DatabaseError, connections, transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Exists, Max, OuterRef, Q
 from django.db.models.functions import Trim, TruncMonth, Upper
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
@@ -30,10 +30,10 @@ TOKEN_SALT = 'classroom-transfer-occurrence'
 def transfer_access(view):
     @login_required
     @wraps(view)
-    def guarded(request):
+    def guarded(request, *args, **kwargs):
         if role(request.user) not in TRANSFER_ROLES:
             return HttpResponseForbidden('Room transfers require Admin or DOI access.')
-        return view(request)
+        return view(request, *args, **kwargs)
     return guarded
 
 
@@ -105,14 +105,14 @@ def occurrence_token(row, day, faculty, user):
     }, salt=TOKEN_SALT)
 
 
-def read_occurrence(token, user, catalog, *, saved=False):
+def read_occurrence(token, user, catalog, *, saved=False, trusted=False):
     if not isinstance(token, str):
         raise ValueError('Select a scheduled class.')
     try:
         payload = signing.loads(token, salt=TOKEN_SALT, max_age=None if saved else 3600)
     except signing.BadSignature as error:
         raise ValueError('This timetable selection has expired. Reload the week and select the class again.') from error
-    if payload['user'] != user.pk:
+    if payload['user'] != user.pk and not trusted:
         raise ValueError('Select a scheduled class from your timetable view.')
 
     day = date.fromisoformat(payload['date'])
@@ -129,7 +129,9 @@ def read_occurrence(token, user, catalog, *, saved=False):
         raise ValueError('Past or in-progress classes cannot be transferred.')
     if not transfer_hours(start, end):
         raise ValueError('Choose a class scheduled entirely between 08:00 AM and 04:00 PM.')
-    if not saved and ClassroomTransfer.objects.filter(class_date=day, occurrence_key=row['occurrence_key']).exists():
+    if not saved and ClassroomTransfer.objects.active().filter(
+        class_date=day, occurrence_key__in=(row['occurrence_key'], cu.exact_transfer_key(row)),
+    ).exists():
         raise ValueError('This class occurrence has already been transferred.')
     if closures_on(day, row['campus']):
         raise ValueError('This class falls on a campus closure.')
@@ -146,11 +148,15 @@ def campus_classrooms(rooms, campus):
             and room['report_category_key'] in classroom_categories]
 
 
-def availability(catalog, faculty, row, day, start, end, *, schedules=None, room_key=None, restoring=False):
+def availability(catalog, faculty, row, day, start, end, *, schedules=None, room_key=None, restoring=False,
+                 all_campuses=False, excluded_bookings=(), explain=False):
     rooms, by_key, aliases = catalog
-    if not faculty['campus']:
+    if not faculty['campus'] and not all_campuses:
         raise ValueError('The faculty member’s campus could not be determined from existing records.')
-    campus_rooms = campus_classrooms(rooms, faculty['campus'])
+    campus_rooms = (
+        [room for room in rooms if room['report_category_key'] in cu.TOTAL_CLASSROOM_CATEGORIES | {'psychology'}]
+        if all_campuses else campus_classrooms(rooms, faculty['campus'])
+    )
     if not campus_rooms:
         raise ValueError('No active classrooms are recorded for the faculty member’s campus.')
     if room_key is not None:
@@ -160,31 +166,45 @@ def availability(catalog, faculty, row, day, start, end, *, schedules=None, room
     weekday = cu.DAYS[day.weekday()]
     if schedules is None:
         schedules = cu._load_timetable(cu.get_current_semester(day), by_key, aliases, week_start=day)
-    occupied = set()
+    occupied = {}
     for item in schedules:
         if restoring and item['occurrence_key'] == row['occurrence_key']:
             continue
-        if (item['weekday'] == weekday and time.fromisoformat(item['exact_start']) < end
-                and time.fromisoformat(item['exact_end']) > start):
-            if item['room_key']:
-                occupied.add(item['room_key'])
-            else:
-                occupied.update(aliases.get((item['campus_key'], cu._normalise(item['room_code'])), ()))
+        begins, ends = time.fromisoformat(item['exact_start']), time.fromisoformat(item['exact_end'])
+        if item['weekday'] == weekday and begins < end and ends > start:
+            keys = (item['room_key'],) if item['room_key'] else aliases.get(
+                (item['campus_key'], cu._normalise(item['room_code'])), ())
+            detail = ''
+            if explain:
+                label = ' · '.join(filter(None, (item.get('subject_code'), item.get('subject_name'),
+                    item.get('instructor_name'), item.get('course_code') or item.get('branch_code'),
+                    item.get('batch'), item.get('section'))))
+                detail = f'{begins:%H:%M}–{ends:%H:%M} {label}'
+            for key in keys:
+                occupied.setdefault(key, []).append(detail)
     bookings = ClassroomBooking.objects.filter(
         is_active=True, status__in=('pending', 'hod_approved', 'confirmed'),
         booking_date=day, from_time__lt=end, to_time__gt=start,
-    ).values('room_key', 'campus_code', 'building_name', 'room_code')
+    ).exclude(pk__in=excluded_bookings).values(
+        'room_key', 'campus_code', 'building_name', 'room_code', 'title', 'subject_code', 'subject_name',
+        'teacher_name', 'booked_by__username', 'from_time', 'to_time',
+    )
     for booking in bookings:
         room = by_key.get(booking['room_key']) or cu._resolve_room(
             {**booking, 'room_number': booking['room_code']}, by_key, aliases,
         )
-        if room:
-            occupied.add(room['key'])
-        else:
-            occupied.update(aliases.get((cu._normalise(booking['campus_code']),
-                                         cu._normalise(booking['room_code'])), ()))
+        keys = (room['key'],) if room else aliases.get(
+            (cu._normalise(booking['campus_code']), cu._normalise(booking['room_code'])), ())
+        detail = ''
+        if explain:
+            label = ' · '.join(filter(None, (booking['subject_code'], booking['subject_name'] or booking['title'],
+                                               booking['teacher_name'] or booking['booked_by__username'])))
+            detail = f"{booking['from_time']:%H:%M}–{booking['to_time']:%H:%M} {label}"
+        for key in keys:
+            occupied.setdefault(key, []).append(detail)
     windows = window_map(day, day, [room['key'] for room in campus_rooms])
-    campus_closed = bool(closures_on(day, faculty['campus']))
+    closed_campuses = {campus for campus in {room['campus'] for room in campus_rooms} if closures_on(day, campus)}
+    source = by_key.get(row['room_key'], {})
     destinations = []
     for room in campus_rooms:
         key = room['key']
@@ -193,36 +213,57 @@ def availability(catalog, faculty, row, day, start, end, *, schedules=None, room
         elif room['maintenance'] or any(window.start < end and window.end > start
                                         for window in windows.get((key, day), ())):
             state = 'Under maintenance'
-        elif campus_closed:
+        elif room['campus'] in closed_campuses:
             state = 'Campus closed'
         elif key in occupied:
             state = 'Occupied'
+        elif all_campuses and source.get('category_key') and room['category_key'] != source['category_key']:
+            state = 'Room type mismatch'
         else:
             state = 'Available'
         destinations.append({
-            'key': key, 'building': room['building_key'],
+            'key': key, 'building': room['building_key'], 'campus': room['campus'],
             'building_label': cu._building_label(room['building_code'], room['building']),
             'floor': room['floor_code'] or 'Unrecorded',
             'label': location_label(room), 'code': room['room_code'], 'state': state,
+            **({'conflict': 'Occupied by ' + '; '.join(occupied[key])}
+               if explain and state == 'Occupied' else {}),
         })
     return destinations
 
 
 @transfer_access
 @require_GET
-def classroom_transfer(request):
+def classroom_transfer(request, manage=False):
     from .classroom_transfer_requests import REASONS, reconcile_expired
-    today = local_now().date()
+    now = local_now()
+    today = now.date()
     reconcile_expired(today)
     records = ClassroomTransferRequest.objects.all()
-    legacy = ClassroomTransfer.objects.filter(request__isnull=True)
+    legacy = ClassroomTransfer.objects.active().filter(request__isnull=True)
     counts = dict(records.order_by().values_list('status').annotate(total=Count('pk')))
     outdated = Q(status='completed', transfer_type='temporary', end_date__lt=today)
     awaiting_expiry = records.filter(outdated).count()
     expired = counts.get('expired', 0) + awaiting_expiry
     completed = counts.get('completed', 0) - awaiting_expiry + legacy.count()
+    occurrences = ClassroomTransfer.objects.active().filter(request_id=OuterRef('pk'))
+    future = Q(class_date__gt=today) | Q(class_date=today, to_time__gt=now.time())
+    editable = Q(class_date__gt=today) | Q(class_date=today, from_time__gt=now.time())
+    begun = Q(class_date__lt=today) | Q(class_date=today, from_time__lte=now.time())
+    records = records.annotate(has_future=Exists(occurrences.filter(future)), can_reschedule=Exists(occurrences.filter(editable)),
+                               has_begun=Exists(occurrences.filter(begun)))
+    confirmed = Q(status='completed')
+    lifecycle = {
+        'scheduled': confirmed & Q(has_future=True, has_begun=False),
+        'active': confirmed & Q(has_future=True, has_begun=True),
+        'completed': (confirmed & Q(has_future=False)) | Q(status='expired'),
+        'cancelled': Q(status='cancelled', confirmed_at__isnull=False),
+    }
+    totals = {name: records.filter(query).count() for name, query in lifecycle.items()}
+    if manage:
+        records = records.filter(Q(confirmed_at__isnull=False) | confirmed | Q(status='expired'))
     filters = {name: request.GET.get(name, '').strip() for name in
-               ('q', 'campus', 'building', 'department', 'type', 'date', 'status')}
+               ('q', 'campus', 'building', 'department', 'type', 'date', 'status', 'faculty', 'subject', 'start', 'end')}
     if filters['q']:
         query = filters['q']
         search = Q(faculty_id__icontains=query) | Q(faculty_name__icontains=query) | Q(subject__icontains=query)
@@ -231,22 +272,38 @@ def classroom_transfer(request):
             search |= Q(pk=int(reference))
         records = records.filter(search)
     for name, field in (('campus', 'campus'), ('building', 'destination_key'), ('department', 'department'),
-                        ('type', 'transfer_type')):
+                        ('type', 'transfer_type'), ('subject', 'subject')):
         if filters[name]:
             records = records.filter(**{field + '__icontains': filters[name]})
-    if filters['date']:
+    if filters['faculty']:
+        records = records.filter(Q(faculty_id__icontains=filters['faculty']) | Q(faculty_name__icontains=filters['faculty']))
+    if filters['date'] or filters['start'] or filters['end']:
         try:
-            day = date.fromisoformat(filters['date'])
-            records = records.filter(effective_date__lte=day).filter(Q(end_date__gte=day) | Q(end_date__isnull=True))
+            start = filters['start'] or filters['date']
+            end = filters['end'] or filters['date']
+            if start:
+                records = records.filter(end_date__gte=date.fromisoformat(start))
+            if end:
+                records = records.filter(effective_date__lte=date.fromisoformat(end))
         except ValueError:
             records = records.none()
-    if filters['status'] == 'expired':
+    if manage and filters['status'] in lifecycle:
+        records = records.filter(lifecycle[filters['status']])
+    elif filters['status'] == 'expired':
         records = records.filter(Q(status='expired') | outdated)
     elif filters['status']:
         records = records.filter(status=filters['status'])
         if filters['status'] == 'completed':
             records = records.exclude(outdated)
     page = Paginator(records.select_related('initiated_by'), 15).get_page(request.GET.get('page'))
+    for entry in page:
+        entry.display_status = (
+            'Cancelled' if entry.status == 'cancelled' else
+            ('Active' if entry.has_begun else 'Scheduled') if entry.status == 'completed' and entry.has_future else
+            'Completed' if entry.status in ('completed', 'expired') else entry.status.title()
+        )
+        entry.can_change = (entry.status == 'completed' and entry.transfer_type != 'immediate'
+                            and entry.can_reschedule and entry.confirmed_at)
     remaining = request.GET.copy()
     remaining.pop('page', None)
     drafts = list(ClassroomTransferRequest.objects.filter(
@@ -264,7 +321,8 @@ def classroom_transfer(request):
         'history': Paginator(legacy, 15).get_page(request.GET.get('legacy_page')),
         'records': page, 'drafts': drafts, 'today': today, 'reasons': REASONS,
         'restoration_alerts': ClassroomTransferRequest.objects.filter(status='expired', data__has_key='restoration_alerts'),
-        'statuses': ('draft', 'pending', 'completed', 'cancelled', 'failed', 'expired'),
+        'statuses': tuple(lifecycle) if manage else ('draft', 'pending', 'completed', 'cancelled', 'failed', 'expired'),
+        'manage': manage, 'transfer_totals': totals, 'managed_total': sum(totals.values()) + legacy.count(),
         'filters': filters, 'page_query': remaining.urlencode(),
         'summary': {'total': sum(counts.values()) + legacy.count(), 'pending': counts.get('pending', 0),
                     'completed': completed, 'cancelled': counts.get('cancelled', 0), 'expired': expired,
@@ -350,11 +408,20 @@ def transfer_timetable(request):
         terms = {cu.get_current_semester(day) for day in days}
         catalog = cu._load_room_catalog()
         _, by_key, aliases = catalog
+        edit = request.GET.get('edit', '')
+        transfers = None
+        if edit and edit.isascii() and edit.isdigit() and len(edit) < 18:
+            if not ClassroomTransferRequest.objects.filter(pk=int(edit), status='completed', confirmed_at__isnull=False).exists():
+                raise ValueError('Select a confirmed transfer to modify.')
+            transfers = list(ClassroomTransfer.objects.active().during(monday, friday)
+                             .filter(faculty_id__iexact=faculty['id']).exclude(request_id=int(edit)))
         schedules = []
         for term in sorted(terms):
-            schedules.extend(row for row in cu._load_timetable(
-                term, by_key, aliases, week_start=monday, faculty_id=faculty['id'],
-            ) if row['weekday'] in cu.DEFAULT_DAYS
+            rows = cu._load_timetable(term, by_key, aliases, week_start=monday if transfers is None else None,
+                                      faculty_id=faculty['id'])
+            if transfers is not None:
+                rows = cu.apply_room_transfers(rows, transfers, by_key, week_start=monday)
+            schedules.extend(row for row in rows if row['weekday'] in cu.DEFAULT_DAYS
                 and cu.get_current_semester(days[cu.DAYS.index(row['weekday'])]) == term)
         subjects = sorted({(row['subject_code'], row['subject_name']) for row in schedules
                            if row['subject_code'] != 'N/A'}, key=lambda pair: (pair[1].casefold(), pair[0]))
@@ -364,7 +431,8 @@ def transfer_timetable(request):
         rows = [row for row in schedules if (row['subject_code'], row['subject_name']) == pair]
         subject_details = {field: ', '.join(sorted({str(row[field]) for row in rows if row[field]}))
                            for field in ('section', 'semester', 'batch', 'branch_code')}
-        grid = make_grid(rows, days, faculty, request.user, catalog)
+        workflow = request.GET.get('workflow') == '1'
+        grid = make_grid(rows, days, faculty, request.user, catalog, workflow=workflow)
         today = local_now().date().isoformat()
         headers = cu._day_headers(cu.DEFAULT_DAYS, monday)
         for header in headers:
@@ -379,7 +447,7 @@ def transfer_timetable(request):
             'slots': [entry for hour in grid for cell in hour['cells'] for entry in cell['events']],
             'timetable': render(request, 'workspace/weekly_timetable_grid.html', {
                 'transfer_mode': True, 'day_headers': headers,
-                'transfer_workflow': request.GET.get('workflow') == '1',
+                'transfer_workflow': workflow,
                 'grid_rows': grid,
             }).content.decode() if rows else '',
         })
@@ -389,7 +457,7 @@ def transfer_timetable(request):
         return JsonResponse({'error': 'The faculty timetable could not be loaded.'}, status=503)
 
 
-def make_grid(schedules, days, faculty, user, catalog):
+def make_grid(schedules, days, faculty, user, catalog, *, workflow=False):
     now = local_now().replace(tzinfo=None)
     rooms, by_key, aliases = catalog
     candidates = campus_classrooms(rooms, faculty['campus'])
@@ -402,14 +470,17 @@ def make_grid(schedules, days, faculty, user, catalog):
         seen.add(row['occurrence_key'])
         day = days[cu.DAYS.index(row['weekday'])]
         start, end = time.fromisoformat(row['exact_start']), time.fromisoformat(row['exact_end'])
-        if (not candidates or not row['room_key'] or row.get('transferred') or not transfer_hours(start, end)
+        if ((not workflow and not candidates) or not row['room_key'] or row.get('transferred') or not transfer_hours(start, end)
                 or datetime.combine(day, start) <= now or closures_on(day, row['campus'])):
             continue
         term = cu.get_current_semester(day)
-        if term not in schedules_by_term:
-            schedules_by_term[term] = cu._load_timetable(term, by_key, aliases, week_start=day)
-        destinations = availability(catalog, faculty, row, day, start, end, schedules=schedules_by_term[term])
-        if any(room['state'] == 'Available' for room in destinations):
+        if not workflow:
+            if term not in schedules_by_term:
+                schedules_by_term[term] = cu._load_timetable(term, by_key, aliases, week_start=day)
+            destinations = availability(catalog, faculty, row, day, start, end, schedules=schedules_by_term[term])
+            if not any(room['state'] == 'Available' for room in destinations):
+                continue
+        if row['room_key'] in by_key:
             events.setdefault((day, start.hour), []).append({
                 'transfer_token': occurrence_token(row, day, faculty, user),
                 'date': day.isoformat(),
@@ -418,6 +489,8 @@ def make_grid(schedules, days, faculty, user, catalog):
                 'subject_name': row['subject_name'],
                 'subject_code': row['subject_code'],
                 'original': location_label(by_key[row['room_key']]),
+                'source': {key: by_key[row['room_key']][key] for key in
+                           ('key', 'campus', 'building', 'floor_code', 'room_code', 'room_type_label')},
                 'section': row['section'], 'semester': row['semester'], 'batch': row['batch'],
                 'branch': row['branch_code'] or row['course_code'], 'term': term,
             })

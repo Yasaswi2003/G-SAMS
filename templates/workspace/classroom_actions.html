@@ -2,6 +2,8 @@
     <summary class="cm-start">Actions <i class="bx bx-chevron-down" aria-hidden="true"></i></summary>
     <div>
         {% if booking_role == 'ADMIN' %}{% include 'workspace/maintenance_start_button.html' %}{% endif %}
-        <a href="{% url 'classroom_transfer' %}"><i class="bx bx-transfer-alt" aria-hidden="true"></i><span>Transfer Room</span></a>
+        {% if room_timetable or floor_picker %}
+        <button type="button" data-running-transfer{% if room_timetable %}="{{ selected_room_key }}"{% endif %}><i class="bx bx-transfer-alt" aria-hidden="true"></i><span>Set Room Transfer</span></button>
+        {% endif %}
     </div>
 </details>

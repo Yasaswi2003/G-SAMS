@@ -6,39 +6,45 @@
 <link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-44">
 <link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-30">
 <link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-45">
-<link rel="stylesheet" href="{% static 'user/css/classroom_transfer.css' %}?v=room-status-1">
+<link rel="stylesheet" href="{% static 'user/css/classroom_transfer.css' %}?v=transfer-form-3">
 {% endblock %}
 {% block body %}
-<main class="classroom-design cu-page cm-manage ct-page" id="ct-workflow"
+<main class="classroom-design cu-page cm-manage ct-page" id="ct-workflow" data-default-panel="{% if manage %}rt-history{% else %}rt-wizard{% endif %}"
       data-faculty="{% url 'classroom_transfer_faculty' %}" data-timetable="{% url 'classroom_transfer_timetable' %}"
-      data-request="{% url 'classroom_transfer_request' %}" data-preview="{% url 'class_utilization' %}">
+      data-request="{% url 'classroom_transfer_request' %}" data-preview="{% url 'class_utilization' %}"
+      data-manage="{% url 'manage_classroom_transfers' %}">
     <header class="cm-manage-hero">
-        <div><h1>Room Transfer</h1><p>Manage faculty classroom transfers and timetable allocations.</p></div>
-        <button class="cm-primary" type="button" id="rt-new">New Transfer</button>
+        <div><h1>{% if manage %}Manage Transfers{% else %}Room Transfer{% endif %}</h1><p>Manage faculty classroom transfers and timetable allocations.</p></div>
+        {% if manage %}<a class="cm-primary" href="{% url 'classroom_transfer' %}">Set Room Transfer</a>
+        {% else %}<a href="{% url 'manage_classroom_transfers' %}">Manage Transfers</a>{% endif %}
+        <button class="cm-primary" type="button" id="rt-new"{% if manage %} hidden{% endif %}>Set Room Transfer</button>
     </header>
-    <div class="rt-metrics">
+    {% if manage %}<div class="rt-metrics">
+        <div>Total Transfers <strong>{{ managed_total }}</strong></div>
+        <div>Scheduled Transfers <strong>{{ transfer_totals.scheduled }}</strong></div>
+        <div>Active Transfers <strong>{{ transfer_totals.active }}</strong></div>
+        <div>Completed Transfers <strong>{{ transfer_totals.completed }}</strong></div>
+        <div>Cancelled Transfers <strong>{{ transfer_totals.cancelled }}</strong></div>
+    </div>{% else %}<div class="rt-metrics">
         <div>Total Transfers <strong>{{ summary.total }}</strong></div>
         <div>Pending Confirmation <strong>{{ summary.pending }}</strong></div>
         <div>Completed Transfers <strong>{{ summary.completed }}</strong></div>
         <div>Cancelled Transfers <strong>{{ summary.cancelled }}</strong></div>
-    </div>
+    </div>{% endif %}
     <nav class="rt-tabs" role="tablist" aria-label="Room transfer sections">
-        <a id="rt-tab-wizard" href="#rt-wizard" role="tab" aria-selected="true" aria-controls="rt-wizard">New Transfer</a>
+        <a id="rt-tab-wizard" href="#rt-wizard" role="tab" aria-selected="{% if manage %}false{% else %}true{% endif %}" aria-controls="rt-wizard">Set Room Transfer</a>
         <a id="rt-tab-drafts" href="#rt-drafts" role="tab" aria-selected="false" aria-controls="rt-drafts" tabindex="-1">Pending / Draft Transfers</a>
-        <a id="rt-tab-history" href="#rt-history" role="tab" aria-selected="false" aria-controls="rt-history" tabindex="-1">Transfer History</a>
+        <a id="rt-tab-history" href="#rt-history" role="tab" aria-selected="{% if manage %}true{% else %}false{% endif %}" aria-controls="rt-history" tabindex="-1">Transfer History</a>
         <a id="rt-tab-analytics" href="#rt-analytics" role="tab" aria-selected="false" aria-controls="rt-analytics" tabindex="-1">Transfer Analytics</a>
     </nav>
 
-    <section class="cm-manage-card rt-section" id="rt-wizard" role="tabpanel" aria-labelledby="rt-tab-wizard">
+    <section class="cm-manage-card rt-section" id="rt-wizard" role="tabpanel" aria-labelledby="rt-tab-wizard"{% if manage %} hidden{% endif %}>
         <h2 id="rt-wizard-title" tabindex="-1">New Room Transfer</h2>
-        <ol class="rt-steps" aria-label="Transfer steps">
-            <li aria-current="step"><span>Faculty</span></li><li><span>Subject</span></li>
-            <li><span>Timetable</span></li><li><span>Classroom</span></li><li><span>Details</span></li><li><span>Review</span></li>
-        </ol>
         <form id="rt-form">
             {% csrf_token %}
-            <section data-step="1">
-                <h3>Identify the faculty member</h3>
+            <div id="rt-inputs">
+            <section class="rt-form-section">
+                <h3>1. Faculty</h3>
                 <div class="rt-fields rt-lookup">
                     <label>Employee ID<input id="rt-employee" maxlength="100" autocomplete="off" placeholder="Enter an ID or faculty name"></label>
                     <button type="button" id="rt-lookup">Search</button>
@@ -46,8 +52,8 @@
                 </div>
                 <dl id="rt-faculty" class="rt-facts" hidden></dl>
             </section>
-            <section data-step="2" hidden>
-                <h3>Select the subject</h3>
+            <section class="rt-form-section" id="rt-subject-section" hidden>
+                <h3>2. Subject</h3>
                 <div class="rt-fields">
                     <label>Filter subjects<input id="rt-subject-search" type="search"></label>
                     <label>Subject<select name="subject" id="rt-subject"></select></label>
@@ -55,36 +61,27 @@
                 </div>
                 <dl id="rt-subject-info" class="rt-facts" hidden></dl>
             </section>
-            <section data-step="3" hidden>
-                <h3>Select timetable periods</h3>
-                <p>Select weekly periods. The effective dates determine which occurrences move.</p>
+            <section class="rt-form-section" id="rt-timetable-section" hidden>
+                <h3>3. Existing classroom and timetable</h3>
+                <div class="rt-fields" id="rt-source-filters" hidden>
+                    <label>Campus<select id="rt-source-campus"></select></label>
+                    <label>Building<select id="rt-source-building"></select></label>
+                    <label>Floor<select id="rt-source-floor"></select></label>
+                    <label>Classroom<select id="rt-source-room"></select></label>
+                </div>
                 <nav class="cu-week-nav" aria-label="Timetable week">
                     <button type="button" data-week="previous">Previous Week</button>
                     <button type="button" data-week="current">Current Week</button>
                     <button type="button" data-week="next">Next Week</button>
-                    <strong id="rt-week-range"></strong>
                 </nav>
                 <div class="cu-compact-grid" id="rt-grid"></div>
-                <h3 id="rt-slot-count">0 selected periods</h3>
+                <div class="rt-period-actions"><strong id="rt-slot-count">0 selected periods</strong>
+                    <button type="button" id="rt-select-all" hidden>Select all shown periods</button>
+                </div>
                 <ul id="rt-slots"></ul>
             </section>
-            <section data-step="4" hidden>
-                <h3>Choose the replacement classroom</h3>
-                <div class="rt-fields">
-                    <label>Campus<input id="rt-campus" readonly></label>
-                    <label>Building<select id="rt-building"></select></label>
-                    <label>Floor<select id="rt-floor"></select></label>
-                    <label>Search classrooms<input type="search" id="rt-room-search"></label>
-                </div>
-                <div id="rt-rooms" class="ct-rooms"></div>
-                <div id="rt-preview" hidden>
-                    <p id="rt-preview-periods"></p>
-                    <label>Preview week<select id="rt-preview-week"></select></label>
-                    <iframe title="Selected classroom weekly timetable" id="rt-preview-frame" loading="lazy"></iframe>
-                </div>
-            </section>
-            <section data-step="5" hidden>
-                <h3>Set transfer details</h3>
+            <section class="rt-form-section" id="rt-details-section" hidden>
+                <h3>4. Transfer dates and reason</h3>
                 <div class="rt-fields">
                     <label>Transfer type<select name="type"><option value="">Select a type</option>
                         <option value="temporary">Temporary Transfer</option><option value="permanent">Permanent Transfer</option>
@@ -96,16 +93,42 @@
                     </select></label>
                     <label id="rt-other-label" hidden>Specify reason<input name="other" maxlength="1000"></label>
                     <label>Additional remarks<textarea name="remarks" rows="2" maxlength="1000"></textarea></label>
+                    <label id="rt-modification-label" hidden>Reason for modification<textarea name="modification_reason" rows="2" maxlength="1000"></textarea></label>
                 </div>
                 <p id="rt-date-help"></p>
             </section>
-            <section data-step="6" hidden id="rt-review"></section>
-            <p id="rt-status" role="status"></p>
+            <section class="rt-form-section" id="rt-destination-section" hidden>
+                <h3>5. Destination classroom</h3>
+                <div class="rt-fields rt-capacity"><label>Seats required (optional)
+                    <input name="seats" type="number" min="1" max="99999" step="1">
+                </label></div>
+                <p id="rt-room-status" role="status">Select timetable periods and enter transfer dates to find available classrooms.</p>
+                <button type="button" id="rt-room-retry" hidden>Retry classroom search</button>
+                <div id="rt-room-results" hidden>
+                    <div class="rt-fields">
+                        <label>Campus<select id="rt-campus"></select></label>
+                        <label>Building<select id="rt-building"></select></label>
+                        <label>Floor<select id="rt-floor"></select></label>
+                        <label>Search classrooms<input type="search" id="rt-room-search"></label>
+                    </div>
+                    <div id="rt-rooms" class="ct-rooms"></div>
+                    <button type="button" id="rt-more-rooms" aria-controls="rt-rooms" aria-expanded="false" hidden>Show more classrooms</button>
+                    <p id="rt-selected-room" hidden></p>
+                    <details id="rt-preview" hidden>
+                        <summary>Preview selected classroom timetable</summary>
+                        <p id="rt-preview-periods"></p>
+                        <label>Preview week<select id="rt-preview-week"></select></label>
+                        <iframe title="Selected classroom weekly timetable" id="rt-preview-frame" loading="lazy"></iframe>
+                    </details>
+                </div>
+            </section>
+            </div>
+            <section class="rt-form-section" hidden id="rt-review" tabindex="-1"></section>
             <footer class="rt-controls">
-                <button type="button" id="rt-back">Back</button>
+                <p id="rt-status" role="status"></p>
                 <button type="button" id="rt-save">Save as Draft</button>
                 <button type="button" id="rt-cancel">Cancel</button>
-                <button type="submit" id="rt-continue">Continue</button>
+                <button type="submit" id="rt-continue" disabled>Review Transfer</button>
             </footer>
         </form>
     </section>
@@ -141,18 +164,21 @@
         </table></div>
     </section>
 
-    <section class="cm-manage-card rt-section" id="rt-history" role="tabpanel" aria-labelledby="rt-tab-history" hidden>
-        <h2>Transfer History</h2>
+    <section class="cm-manage-card rt-section" id="rt-history" role="tabpanel" aria-labelledby="rt-tab-history"{% if not manage %} hidden{% endif %}>
+        <h2>{% if manage %}Transfer records{% else %}Transfer History{% endif %}</h2>
+        <p id="rt-management-status" role="status"></p>
         <form class="cm-filters" method="get" action="#rt-history">
             <label>Search<input type="search" name="q" value="{{ filters.q }}" placeholder="Reference, faculty or subject"></label>
             <label>Campus<input name="campus" value="{{ filters.campus }}"></label>
             <label>Building<input name="building" value="{{ filters.building }}"></label>
-            <label>Department<input name="department" value="{{ filters.department }}"></label>
+            <label>Faculty<input name="faculty" value="{{ filters.faculty }}"></label>
+            <label>Subject<input name="subject" value="{{ filters.subject }}"></label>
             <label>Type<select name="type"><option value="">All types</option>
                 <option value="temporary"{% if filters.type == 'temporary' %} selected{% endif %}>Temporary</option>
                 <option value="permanent"{% if filters.type == 'permanent' %} selected{% endif %}>Permanent</option>
             </select></label>
-            <label>Effective on<input type="date" name="date" value="{{ filters.date }}"></label>
+            <label>From<input type="date" name="start" value="{{ filters.start }}"></label>
+            <label>Through<input type="date" name="end" value="{{ filters.end }}"></label>
             <label>Status<select name="status"><option value="">All statuses</option>
                 {% for status in statuses %}<option value="{{ status }}"{% if filters.status == status %} selected{% endif %}>{% if status == 'pending' %}Pending Confirmation{% else %}{{ status|title }}{% endif %}</option>{% endfor %}
             </select></label>
@@ -166,20 +192,44 @@
                     <td>RT-{{ record.pk|stringformat:'06d' }}</td>
                     <td>{{ record.faculty_name }}<br>{{ record.faculty_id }}</td><td>{{ record.subject }}</td>
                     <td>{{ record.data.preview.original|join:'; ' }}</td><td>{{ record.data.preview.destination|default:record.destination_key }}</td>
-                    <td>{{ record.transfer_type|title }}<br>{{ record.effective_date|date:'d M Y' }}{% if record.end_date %} &ndash; {{ record.end_date|date:'d M Y' }}{% endif %}</td>
+                    <td>{{ record.transfer_type|title }}<br>{{ record.effective_date|date:'d M Y' }}{% if record.end_date %} &ndash; {{ record.end_date|date:'d M Y' }}{% endif %}
+                        {% with periods=record.data.preview.periods %}{% if periods %}<br>{{ periods.0.timing }}<br>
+                            <small>{{ periods|length }} period{{ periods|length|pluralize }}</small>
+                        {% endif %}{% endwith %}
+                    </td>
                     <td>{{ record.data.reason }}{% if record.data.other %} &middot; {{ record.data.other }}{% endif %}</td>
                     <td>{{ record.initiated_by.get_full_name|default:record.initiated_by.username }}<br>{{ record.created_at|date:'d M Y H:i' }}</td>
-                    <td>{% if record.status == 'completed' and record.transfer_type == 'temporary' and record.end_date and record.end_date < today %}Expired{% elif record.status == 'pending' %}Pending Confirmation{% else %}{{ record.status|title }}{% endif %}</td>
-                    <td><details><summary>View details and audit</summary>
+                    <td><span class="rt-badge" data-status="{{ record.display_status|lower }}">{{ record.display_status }}</span>{% if not manage and record.status == 'expired' %}<small>Expired</small>{% endif %}</td>
+                    <td><div class="rt-actions">
+                    {% if record.can_change %}
+                        <button type="button" data-manage-edit="{{ record.pk }}">Edit transfer</button>
+                        <button type="button" data-reschedule="{{ record.pk }}">Reschedule</button>
+                        <button type="button" data-manage-cancel="{{ record.pk }}">Cancel transfer</button>
+                        {% with key=record.pk|stringformat:'d' %}{{ record.data|json_script:key }}{% endwith %}
+                    {% endif %}
+                    <details><summary>View details</summary>
                         {% if record.data.remarks %}<p>{{ record.data.remarks }}</p>{% endif %}
+                        {% if record.data.preview.skipped %}<details><summary>Skipped periods</summary>
+                            <ul>{% for period in record.data.preview.skipped %}<li>{{ period }}</li>{% endfor %}</ul>
+                        </details>{% endif %}
                         {% for period in record.data.preview.periods %}
                             <div>{{ period.date }} {{ period.timing }}
                                 <a href="{% url 'class_utilization' %}?room={{ period.room|urlencode }}&amp;date={{ period.date }}">Original room timetable</a>
                                 <a href="{% url 'class_utilization' %}?room={{ record.destination_key|urlencode }}&amp;date={{ period.date }}">New room timetable</a>
                             </div>
                         {% endfor %}
-                        <ul>{% for entry in record.audit %}<li>{{ entry.action }} &middot; {{ entry.by }} &middot; <time>{{ entry.at }}</time> {{ entry.note }}</li>{% endfor %}</ul>
-                    </details></td>
+                    </details>
+                    <details><summary>View history</summary>
+                        <ul>{% for entry in record.audit %}<li>{{ entry.action }} &middot; {{ entry.by }} &middot; <time datetime="{{ entry.at }}">{{ entry.at }}</time>
+                            {% if entry.note %}<p>{{ entry.note }}</p>{% endif %}
+                            {% if entry.before.destination %}<details><summary>Previous schedule · {{ entry.before.destination }}</summary>
+                                <ul>{% for period in entry.before.periods %}<li>{{ period.date }} {{ period.timing }} &middot; {{ period.original }}</li>{% endfor %}</ul>
+                            </details>{% endif %}
+                            {% if entry.after.destination %}<details><summary>Updated schedule · {{ entry.after.destination }}</summary>
+                                <ul>{% for period in entry.after.periods %}<li>{{ period.date }} {{ period.timing }} &middot; {{ period.original }}</li>{% endfor %}</ul>
+                            </details>{% endif %}
+                        </li>{% endfor %}</ul>
+                    </details></div></td>
                 </tr>
             {% empty %}<tr><td colspan="10">No transfers match these filters.</td></tr>{% endfor %}
             </tbody>
@@ -195,6 +245,16 @@
             {% if history.has_next %}<a href="?legacy_page={{ history.next_page_number }}#rt-history">More earlier transfers</a>{% endif %}
         </details>
         {% endif %}
+        <dialog id="rt-cancel-dialog" aria-labelledby="rt-cancel-title">
+            <form id="rt-cancel-form">
+                <h3 id="rt-cancel-title">Cancel this transfer?</h3>
+                <p>Future periods will return to their original classrooms after availability is checked.</p>
+                <label>Cancellation reason<textarea name="reason" rows="3" maxlength="1000" required></textarea></label>
+                <p id="rt-cancel-status" role="status"></p>
+                <button type="button" id="rt-keep-transfer">Keep transfer</button>
+                <button type="submit">Cancel transfer</button>
+            </form>
+        </dialog>
     </section>
 
     <section class="cm-manage-card rt-section" id="rt-analytics" role="tabpanel" aria-labelledby="rt-tab-analytics" hidden>
@@ -214,5 +274,5 @@
         </div>
     </section>
 </main>
-<script defer src="{% static 'js/classroom_transfer_workflow.js' %}?v=room-status-1"></script>
+<script defer src="{% static 'js/classroom_transfer_workflow.js' %}?v=transfer-form-3"></script>
 {% endblock %}

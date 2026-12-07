@@ -1,9 +1,11 @@
-﻿"""Prepare and commit multi-period classroom transfers."""
+"""Prepare and commit multi-period classroom transfers."""
 import json
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 
+from django.core import signing
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -19,12 +21,13 @@ REASONS = (
     'Classroom Maintenance', 'Room Capacity Issue', 'Faculty Requirement', 'Department Requirement',
     'Classroom Infrastructure Issue', 'Academic Schedule Change', 'Administrative Requirement', 'Other',
 )
+EDIT_REVIEW_SALT = 'classroom-transfer-edit-review'
 
 
-def audit(record, user, action, note=''):
+def audit(record, user, action, note='', **history):
     record.audit = [*record.audit, {
         'action': action, 'by': (user.get_full_name() or user.get_username()) if user else 'System',
-        'at': timezone.now().isoformat(), 'note': note,
+        'user_id': user.pk if user else None, 'at': timezone.now().isoformat(), 'note': note, **history,
     }]
 
 
@@ -46,7 +49,7 @@ def reconcile_expired(today):
                     continue
                 alerts = []
                 checked = set()
-                for occurrence in record.occurrences.order_by('-class_date'):
+                for occurrence in record.occurrences.active().order_by('-class_date'):
                     if occurrence.occurrence_key in checked:
                         continue
                     checked.add(occurrence.occurrence_key)
@@ -89,7 +92,7 @@ def reconcile_expired(today):
                     record.data = {**record.data, 'restoration_alerts': alerts}
                 record.status = 'expired'
                 audit(record, None, 'Expired', 'Restoration requires review.' if alerts else 'Original allocation retained.')
-                record.save(update_fields=['status', 'data', 'audit'])
+                record.save(update_fields=['status', 'data', 'audit', 'updated_at'])
     except (DatabaseError, ValueError):
         # Keep unprocessed transfers eligible for the next reconciliation run.
         return
@@ -104,11 +107,17 @@ def read_date(data, field):
 
 def draft_data(payload):
     data = {}
-    for key in ('empid', 'subject', 'week', 'room', 'type', 'effective', 'end', 'reason', 'other', 'remarks'):
+    for key in ('empid', 'subject', 'week', 'room', 'type', 'effective', 'end', 'reason', 'other', 'remarks', 'seats'):
         value = payload.get(key, '')
         if not isinstance(value, str) or len(value) > 1000:
             raise ValueError('Invalid transfer form data.')
         data[key] = value.strip()
+    seats = data['seats']
+    if type(payload.get('available_only', False)) is not bool:
+        raise ValueError('Choose whether to transfer only available periods.')
+    data['available_only'] = '1' if payload.get('available_only') else ''
+    if seats and (not seats.isascii() or not seats.isdecimal() or len(seats) > 5 or int(seats) < 1):
+        raise ValueError('Enter a valid number of required seats.')
     tokens = payload.get('slots', [])
     if not isinstance(tokens, list) or len(tokens) > 100 or any(
         not isinstance(token, str) or len(token) > 2000 for token in tokens
@@ -118,12 +127,14 @@ def draft_data(payload):
     return data
 
 
-def plan_transfer(data, user, catalog, *, details=False, require_reason=False):
+def plan_transfer(data, user, catalog, *, details=False, require_reason=False, trusted_tokens=()):
     if not data['slots']:
         raise ValueError('Select at least one timetable slot.')
     choices = {}
     for token in data['slots']:
-        faculty, row, day, start, end = read_occurrence(token, user, catalog, saved=True)
+        faculty, row, day, start, end = read_occurrence(
+            token, user, catalog, saved=True, trusted=token in trusted_tokens,
+        )
         identity = (cu._normalise(faculty['id']), row['subject_name'], row['subject_code'], cu.get_current_semester(day))
         choices.setdefault(identity, {})[row['occurrence_key']] = (row, day, start, end)
     if len(choices) != 1:
@@ -166,48 +177,66 @@ def plan_transfer(data, user, catalog, *, details=False, require_reason=False):
     return faculty, identity, periods, effective, limit
 
 
-def verify_rooms(catalog, faculty, periods, room_key=None):
+def verify_rooms(catalog, faculty, periods, room_key=None, *, released=(), seats=0, available_only=False):
     _, by_key, aliases = catalog
     blocked_periods = {}
     blocked_states = defaultdict(set)
-    held = set(ClassroomTransfer.objects.filter(
+    blocked_indexes = defaultdict(set)
+    allocations = ClassroomTransfer.objects.active().exclude(pk__in=released)
+    held = set(allocations.filter(
         class_date__range=(periods[0][1], periods[-1][1]),
-        occurrence_key__in={row['occurrence_key'] for row, _, _, _ in periods},
+        occurrence_key__in={key for row, _, _, _ in periods
+                            for key in (row['occurrence_key'], cu.exact_transfer_key(row))},
     ).values_list('class_date', 'occurrence_key'))
     schedules_by_week = {}
     schedules_by_term = {}
     transfers_by_week = defaultdict(list)
-    for transfer in ClassroomTransfer.objects.filter(class_date__range=(
+    for transfer in allocations.during(
         periods[0][1] - timedelta(days=periods[0][1].weekday()),
         periods[-1][1] + timedelta(days=6 - periods[-1][1].weekday()),
-    )):
-        transfers_by_week[transfer.class_date - timedelta(days=transfer.class_date.weekday())].append(transfer)
+    ):
+        for week in {day - timedelta(days=day.weekday()) for day in (transfer.class_date, transfer.destination_date) if day}:
+            transfers_by_week[week].append(transfer)
     candidates = {}
-    for row, day, start, end in periods:
-        if (day, row['occurrence_key']) in held:
+    for index, (row, day, start, end) in enumerate(periods):
+        if (day, row['occurrence_key']) in held or (day, cu.exact_transfer_key(row)) in held:
             raise ValueError(f'The original class on {day:%a %d %b} at {start:%H:%M} has already been transferred.')
         week = day - timedelta(days=day.weekday())
-        if week not in schedules_by_week:
-            term = cu.get_current_semester(day)
+        term = cu.get_current_semester(day)
+        schedule_key = (week, term)
+        if schedule_key not in schedules_by_week:
             if term not in schedules_by_term:
                 schedules_by_term[term] = cu._load_timetable(term, by_key, aliases)
-            schedules_by_week[week] = cu.apply_room_transfers(schedules_by_term[term], transfers_by_week[week], by_key)
+            schedules_by_week[schedule_key] = cu.apply_room_transfers(
+                schedules_by_term[term], transfers_by_week[week], by_key, week_start=week,
+            )
         rooms = availability(catalog, faculty, row, day, start, end,
-                             schedules=schedules_by_week[week], room_key=room_key)
+                             schedules=schedules_by_week[schedule_key], room_key=room_key, all_campuses=True)
         for room in rooms:
+            capacity = by_key[room['key']]['capacity']
+            if room['state'] == 'Available' and seats:
+                if capacity is None:
+                    room['state'] = 'Capacity not recorded'
+                elif capacity < seats:
+                    room['state'] = 'Insufficient capacity'
             entry = candidates.setdefault(room['key'], {
                 **room, 'type': by_key[room['key']]['room_type_label'],
-                'capacity': by_key[room['key']]['capacity'], 'available_periods': 0,
+                'capacity': capacity, 'available_periods': 0,
                 'total_periods': len(periods),
             })
             if room['state'] == 'Available':
                 entry['available_periods'] += 1
             else:
+                blocked_indexes[room['key']].add(index)
                 blocked_states[room['key']].add(room['state'])
                 blocked_periods.setdefault(room['key'], []).append(
                     f'{day:%a %d %b %Y} {start:%H:%M}–{end:%H:%M} ({room["state"]})'
                 )
-    if room_key and (room_key not in candidates or room_key in blocked_periods):
+    if room_key and (room_key not in candidates or (
+        blocked_periods.get(room_key) and not (
+            available_only and candidates[room_key]['available_periods'] and blocked_states[room_key] == {'Occupied'}
+        )
+    )):
         conflicts = blocked_periods.get(room_key, [])
         raise ValueError('Classroom unavailable. ' + ('; '.join(conflicts) if conflicts else 'Choose another classroom.'))
     result = []
@@ -223,9 +252,61 @@ def verify_rooms(catalog, faculty, periods, room_key=None):
             state = 'Under maintenance'
         else:
             state = room['state']
-        result.append({**room, 'state': state, 'conflicts': conflicts})
+        result.append({
+            **room, 'state': state, 'conflicts': conflicts,
+            'has_maintenance': 'Under maintenance' in blocked_states[key],
+            'can_transfer_available': state == 'Partially available' and blocked_states[key] == {'Occupied'},
+            **({'blocked_indexes': sorted(blocked_indexes[key])} if room_key else {}),
+        })
     order = {'Available': 0, 'Partially available': 1, 'Booked': 2}
     return sorted(result, key=lambda room: order.get(room['state'], 3))
+
+
+def future_allocations(record):
+    now = local_now()
+    return record.occurrences.active().filter(
+        Q(class_date__gt=now.date()) | Q(class_date=now.date(), from_time__gt=now.time()),
+    )
+
+
+def verify_restoration(catalog, allocations, released, replacement=()):
+    _, rooms, aliases = catalog
+    schedules = {}
+    for occurrence in allocations:
+        day = occurrence.class_date
+        if (day, occurrence.occurrence_key) in replacement:
+            continue
+        room = rooms.get(occurrence.original_room_key)
+        monday = day - timedelta(days=day.weekday())
+        term = cu.get_current_semester(day)
+        schedule_key = (monday, term)
+        if schedule_key not in schedules:
+            master = cu._load_timetable(term, rooms, aliases)
+            overrides = ClassroomTransfer.objects.active().during(monday, monday + timedelta(days=6)).exclude(pk__in=released)
+            schedules[schedule_key] = (master, cu.apply_room_transfers(master, overrides, rooms, week_start=monday))
+        master, schedule = schedules[schedule_key]
+        row = next((row for row in master if row['occurrence_key'] == occurrence.occurrence_key), None)
+        options = availability(
+            catalog, {'campus': room['campus_key']}, row, day, occurrence.from_time, occurrence.to_time,
+            schedules=schedule, room_key=room['key'], restoring=True,
+        ) if room and row and row['room_key'] == room['key'] else []
+        if not options or options[0]['state'] != 'Available':
+            reason = options[0]['state'] if options else 'Original timetable has changed'
+            raise ValueError(
+                f'Cannot restore {occurrence.original_location} on {day:%d %b %Y} '
+                f'at {occurrence.from_time:%H:%M}. {reason}.'
+            )
+
+
+def transfer_preview(catalog, periods, destination):
+    return {
+        'original': sorted({location_label(catalog[1][row['room_key']]) for row, _, _, _ in periods}),
+        'destination': destination['label'],
+        'periods': [{'date': day.isoformat(), 'timing': f'{start:%H:%M}–{end:%H:%M}',
+                     'original': location_label(catalog[1][row['room_key']]),
+                     'section': row['section'], 'batch': row['batch'], 'semester': row['semester'],
+                     'room': row['room_key']} for row, day, start, end in periods],
+    }
 
 
 @transfer_access
@@ -241,26 +322,50 @@ def request_action(request):
         pk = payload.get('id')
         if pk is not None and (type(pk) is not int or pk < 1):
             raise ValueError('Invalid transfer reference.')
-        if action not in ('draft', 'cancel', 'rooms', 'review', 'confirm'):
+        if action not in ('draft', 'cancel', 'rooms', 'review', 'confirm', 'review_edit', 'edit'):
             raise ValueError('Choose a valid transfer action.')
         data = draft_data(payload)
+        modification = payload.get('modification_reason', '')
+        if not isinstance(modification, str) or len(modification) > 1000:
+            raise ValueError('Enter a modification reason of up to 1,000 characters.')
+        modification = modification.strip()
         with transaction.atomic():
-            if action in ('confirm', 'cancel', 'draft', 'review'):
+            if action != 'rooms':
                 lock_bookings()
+            managed = False
+            allocations = []
             if pk:
                 record = ClassroomTransferRequest.objects.filter(pk=pk).first()
-                if record is None or record.initiated_by_id != request.user.pk:
+                if record and record.transfer_type == 'immediate':
+                    raise ValueError('This transfer was applied by the immediate transfer workflow.')
+                managed = bool(record and record.status == 'completed' and record.confirmed_at)
+                if record is None or (not managed and record.initiated_by_id != request.user.pk):
                     raise ValueError('This transfer cannot be edited by this user.')
-                if record.status in ('completed', 'cancelled', 'expired'):
+                if record.status in ('cancelled', 'expired') or (record.status == 'completed' and not managed):
                     raise ValueError('This transfer is already closed.')
+                if managed:
+                    if action not in ('rooms', 'cancel', 'review_edit', 'edit'):
+                        raise ValueError('Use Manage Transfers to change a confirmed transfer.')
+                    allocations = list(future_allocations(record))
+                    if not allocations:
+                        raise ValueError('This transfer has no future timetable periods to change.')
                 original_data, original_status = record.data, record.status
+            if action in ('review_edit', 'edit') and not managed:
+                raise ValueError('Select a confirmed transfer to modify.')
+            released = [occurrence.pk for occurrence in allocations]
             if action == 'cancel':
                 if record is None:
                     record = ClassroomTransferRequest(
                         initiated_by=request.user, data=data, faculty_id=data['empid'],
                     )
+                if managed:
+                    if not modification:
+                        raise ValueError('Enter a cancellation reason.')
+                    verify_restoration(cu._load_room_catalog(), allocations, released)
+                    record.occurrences.filter(pk__in=released).delete()
                 record.status = 'cancelled'
-                audit(record, request.user, 'Cancelled')
+                audit(record, request.user, 'Cancelled', modification,
+                      **({'before': original_data.get('preview', {})} if managed else {}))
                 record.save()
                 return JsonResponse({'id': record.pk, 'status': record.status})
 
@@ -277,23 +382,61 @@ def request_action(request):
                 return JsonResponse({'id': record.pk, 'status': record.status})
 
             catalog = cu._load_room_catalog()
-            reviewing = action in ('review', 'confirm')
+            reviewing = action in ('review', 'confirm', 'review_edit', 'edit')
             faculty, identity, periods, effective, limit = plan_transfer(
                 data, request.user, catalog,
                 details=reviewing or payload.get('check_range') is True, require_reason=reviewing,
+                trusted_tokens=set(original_data.get('slots', ())) if managed else (),
             )
+            availability_options = {'released': released, 'seats': int(data['seats'] or 0)}
             if action == 'rooms':
-                return JsonResponse({'rooms': verify_rooms(catalog, faculty, periods)})
+                return JsonResponse({'rooms': verify_rooms(catalog, faculty, periods, **availability_options)})
             if not data['room']:
                 raise ValueError('Select an eligible new classroom.')
-            destination = verify_rooms(catalog, faculty, periods, data['room'])[0]
+            destination = verify_rooms(
+                catalog, faculty, periods, data['room'], available_only=bool(data['available_only']),
+                **availability_options,
+            )[0]
+            skipped = destination['conflicts']
+            blocked = set(destination['blocked_indexes'])
+            periods = [period for index, period in enumerate(periods) if index not in blocked]
+            preview = transfer_preview(catalog, periods, destination)
+            if skipped:
+                preview['skipped'] = skipped
+            response = {
+                'faculty': faculty, 'subject': f'{identity[1]} | {identity[2]}', 'original': preview['original'],
+                'destination': destination['label'], 'period_count': len(periods), 'through': limit.isoformat(),
+                'periods': preview['periods'], 'skipped': skipped,
+            }
+            if managed:
+                if not modification:
+                    raise ValueError('Enter a reason for modifying the transfer.')
+                replacement = {(day, row['occurrence_key']) for row, day, _, _ in periods}
+                verify_restoration(catalog, allocations, released, replacement)
+                review = {
+                    'id': record.pk, 'user': request.user.pk, 'version': record.updated_at.isoformat(),
+                    'data': data, 'preview': preview, 'reason': modification,
+                }
+                if action == 'review_edit':
+                    return JsonResponse({**response, 'id': record.pk,
+                                         'edit_review': signing.dumps(review, salt=EDIT_REVIEW_SALT)})
+                signature = payload.get('edit_review')
+                if not isinstance(signature, str) or not signature:
+                    raise ValueError('Review the modification before confirming.')
+                try:
+                    approved = signing.loads(signature, salt=EDIT_REVIEW_SALT, max_age=3600)
+                except signing.BadSignature as error:
+                    raise ValueError('Review the modification before confirming.') from error
+                if approved != review:
+                    raise ValueError('The transfer or its availability changed. Review it again.')
+                record.occurrences.filter(pk__in=released).delete()
             record = record or ClassroomTransferRequest(initiated_by=request.user)
             record.data = data
             record.faculty_id = faculty['id']
             record.faculty_name = faculty['name']
             record.department = faculty['department']
             record.subject = f'{identity[1]} | {identity[2]}'
-            record.campus = faculty['campus']
+            record.campus = destination['campus']
             record.destination_key = destination['key']
             record.transfer_type = data['type']
             record.effective_date = effective
@@ -303,22 +446,19 @@ def request_action(request):
                 if record.pk is None or record.confirmed_at is not None:
                     raise ValueError('Review the transfer before confirming.')
                 # The original request is read again inside the booking mutex above.
-                if any(original_data.get(key) != value for key, value in data.items()) or original_status != 'pending':
+                if any(original_data.get(key, '') != value for key, value in data.items()) or original_status != 'pending':
                     raise ValueError('Review the updated transfer before confirming.')
                 record.confirmed_at = timezone.now()
-            record.data = {**data, 'preview': {
-                'original': sorted({location_label(catalog[1][row['room_key']]) for row, _, _, _ in periods}),
-                'destination': destination['label'],
-                'periods': [{'date': day.isoformat(), 'timing': f'{start:%H:%M}–{end:%H:%M}',
-                             'original': location_label(catalog[1][row['room_key']]),
-                             'section': row['section'], 'batch': row['batch'], 'semester': row['semester'],
-                             'room': row['room_key']} for row, day, start, end in periods],
-            }}
+            record.data = {**data, 'preview': preview}
             if action == 'confirm' and original_data.get('preview') != record.data['preview']:
                 raise ValueError('The source timetable or classroom has changed. Review the updated transfer.')
-            audit(record, request.user, 'Reviewed' if action == 'review' else 'Confirmed')
+            if action == 'edit':
+                audit(record, request.user, 'Modified', modification,
+                      before=original_data.get('preview', {}), after=preview)
+            else:
+                audit(record, request.user, 'Reviewed' if action == 'review' else 'Confirmed')
             record.save()
-            if action == 'confirm':
+            if action in ('confirm', 'edit'):
                 reason = data['other'] if data['reason'] == 'Other' else data['reason']
                 ClassroomTransfer.objects.bulk_create([
                     ClassroomTransfer(
@@ -334,9 +474,7 @@ def request_action(request):
                 ])
         return JsonResponse({
             'id': record.pk, 'status': record.status, 'reference': f'RT-{record.pk:06d}',
-            'faculty': faculty, 'subject': record.subject, 'original': record.data['preview']['original'],
-            'destination': destination['label'], 'period_count': len(periods), 'through': limit.isoformat(),
-            'periods': record.data['preview']['periods'],
+            **response,
         })
     except (ValueError, OverflowError) as error:
         record_failure(action, record, request.user, str(error))
@@ -356,6 +494,6 @@ def record_failure(action, record, user, message):
             if pending:
                 pending.status = 'failed'
                 audit(pending, user, 'Confirmation failed', message)
-                pending.save(update_fields=['status', 'audit'])
+                pending.save(update_fields=['status', 'audit', 'updated_at'])
     except DatabaseError:
         return

@@ -1,11 +1,21 @@
 from . import booking_workflow, booking_analytics, booking_notifications, booking_revisions, classroom_maintenance
 from django.urls import path,include
 from . import views,admin,class_utilization
-from . import classroom_transfer, classroom_transfer_requests, room_utilization
+from . import classroom_transfer, classroom_transfer_requests, room_transfer_history, room_utilization, running_transfer
 from django.conf import settings
 
 urlpatterns = [
-    path('classroom_transfer', classroom_transfer.classroom_transfer, name='classroom_transfer'),
+    path('classroom_transfer/running', running_transfer.running_transfer, name='running_classroom_transfer'),
+    path('classroom_transfer/history', room_transfer_history.history, name='room_transfer_history'),
+    path('classroom_transfer/details/<str:kind>/<int:pk>', room_transfer_history.transfer_details, name='room_transfer_details'),
+    path('classroom_transfer/destination/<str:kind>/<int:pk>', room_transfer_history.destination_timetable,
+         name='room_transfer_destination_timetable'),
+    path('classroom_transfer/history/<str:kind>/<int:pk>/withdraw', room_transfer_history.withdraw, name='withdraw_room_transfer'),
+    path('classroom_transfer/history/group/<int:pk>/booking/<int:booking_id>/withdraw',
+         room_transfer_history.withdraw, {'kind': 'booking'}, name='withdraw_booked_room_transfer'),
+    path('classroom_transfer', running_transfer.open_running_transfer, name='classroom_transfer'),
+    path('classroom_transfer/scheduled', classroom_transfer.classroom_transfer, name='scheduled_classroom_transfer'),
+    path('classroom_transfer/manage', classroom_transfer.classroom_transfer, {'manage': True}, name='manage_classroom_transfers'),
     path('classroom_transfer/request', classroom_transfer_requests.request_action, name='classroom_transfer_request'),
     path('classroom_transfer/faculty', classroom_transfer.transfer_faculty_search, name='classroom_transfer_faculty'),
     path('classroom_transfer/timetable', classroom_transfer.transfer_timetable, name='classroom_transfer_timetable'),

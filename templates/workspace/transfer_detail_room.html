@@ -1,0 +1,15 @@
+<div class="cu-transfer-room">
+    <span>{{ label }}</span>
+    {% if room %}
+    <span>{{ room.campus }} &middot; {{ room.building }} &middot; Floor {{ room.floor_code|default:"unrecorded" }}</span>
+    {% if timetable_url %}
+    <div class="cu-transfer-room-number"><strong>Room {{ room.room_code }}</strong>
+        <button type="button" class="cu-transfer-timetable-eye" data-transfer-timetable="{{ timetable_url }}" title="View transferred timetable" aria-label="View transferred timetable">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+        </button>
+    </div>
+    {% else %}<strong>Room {{ room.room_code }}</strong>{% endif %}
+    {% else %}
+    <strong>{{ location }}</strong>
+    {% endif %}
+</div>

@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}">
+<link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=17">
+{% endblock %}
+{% block body %}
+<main class="classroom-design cu-page cm-manage">
+    <header class="cm-manage-hero cu-transfer-history-header">
+        <h1>Transfer History</h1>
+        <a class="cu-button cu-button-primary" href="{% url 'class_utilization' %}">Back to Class Utilization</a>
+    </header>
+    <section class="cm-manage-card" aria-label="Completed room transfers">
+        <form class="cm-filters" method="get">
+            <label>Search<input type="search" name="q" value="{{ filters.q }}"></label>
+            <label>From date<input type="date" name="start" value="{{ filters.start }}"></label>
+            <label>Through date<input type="date" name="end" value="{{ filters.end }}"></label>
+            <label>From room<input name="from_room" value="{{ filters.from_room }}"></label>
+            <label>To room<input name="to_room" value="{{ filters.to_room }}"></label>
+            <label>Subject<input name="subject" value="{{ filters.subject }}"></label>
+            <label>Done by<input name="person" value="{{ filters.person }}"></label>
+            <label>Role<select name="role"><option value="">All roles</option>
+                <option value="ADMIN"{% if filters.role == 'ADMIN' %} selected{% endif %}>Admin</option>
+                <option value="DOI"{% if filters.role == 'DOI' %} selected{% endif %}>DOI</option>
+            </select></label>
+            <button class="cm-primary" type="submit">Filter transfers</button>
+        </form>
+        <form id="transfer-history-csrf" hidden>{% csrf_token %}</form>
+        {% for transfer in records %}
+        <details class="cm-manage-card cu-transfer-history-entry" id="{{ transfer.id }}"{% if transfer.expanded %} open{% endif %} data-transfer-entry>
+            <summary>
+                <strong>{{ transfer.sessions|length }} period{{ transfer.sessions|length|pluralize }}</strong>
+                &middot; {{ transfer.active_count }} active
+                &middot; {{ transfer.at|date:'d M Y, H:i' }}
+                {% if transfer.label %}&middot; {{ transfer.label }}{% endif %}
+                {% if transfer.withdrawn %}&middot; Withdrawn{% endif %}
+                {% if transfer.actor %}&middot; {{ transfer.actor }}{% endif %}
+            </summary>
+            <p>{{ transfer.reason }}{% if transfer.remarks %} &middot; {{ transfer.remarks }}{% endif %}</p>
+            <div class="cm-table-wrap"><table class="cm-table">
+                <thead><tr><th scope="col">Original date and time</th><th scope="col">New date and time</th><th scope="col">Subject</th>
+                    <th scope="col">Faculty</th><th scope="col">From room</th><th scope="col">To room</th>
+                    <th scope="col">Timetable</th></tr></thead>
+                <tbody>
+                    {% for period in transfer.sessions %}<tr>
+                        <td>{{ period.day|date:'d M Y' }} &middot; {{ period.timing }}</td>
+                        <td>{{ period.new_day|date:'d M Y' }} &middot; {{ period.new_timing }}</td>
+                        <td><strong>{{ period.subject_code }}</strong> {{ period.subject }}</td>
+                        <td>{{ period.faculty }}</td><td>{{ period.original }}</td><td>{{ period.destination }}</td>
+                        <td><div class="cu-transfer-history-actions">
+                            <a class="cm-primary cu-transfer-history-view" data-transfer-view href="{{ period.view }}">View</a>
+                            {% if period.withdraw_url %}<button type="button" data-withdraw-transfer="{{ period.withdraw_url }}">Withdraw</button>{% endif %}
+                            </div>
+                            {% if period.withdrawn %}<small>Restored to original room{% if period.withdrawn_by %} &middot; Withdrawn by {{ period.withdrawn_by }}{% endif %}{% if period.withdrawn_at %} &middot; {{ period.withdrawn_at|date:"d M Y, H:i" }}{% endif %}</small>{% endif %}
+                        </td>
+                    </tr>{% endfor %}
+                </tbody>
+            </table></div>
+        </details>
+        {% empty %}<p>No transfers match these filters.</p>{% endfor %}
+        {% if records.has_other_pages %}<nav aria-label="Transfer history pages">
+            {% if records.has_previous %}<a href="?{{ page_query }}&amp;page={{ records.previous_page_number }}">Previous</a>{% endif %}
+            <span>Page {{ records.number }} of {{ records.paginator.num_pages }}</span>
+            {% if records.has_next %}<a href="?{{ page_query }}&amp;page={{ records.next_page_number }}">Next</a>{% endif %}
+        </nav>{% endif %}
+    </section>
+</main>
+<script defer src="{% static 'js/room_transfer_history.js' %}?v=10"></script>
+{% endblock %}

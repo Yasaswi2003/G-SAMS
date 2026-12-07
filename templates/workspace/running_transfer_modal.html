@@ -1,0 +1,107 @@
+<div id="running-transfer-toast" class="running-transfer-toast" role="status" hidden></div>
+<dialog id="running-transfer" class="running-transfer" aria-labelledby="running-transfer-title"
+    data-endpoint="{% url 'running_classroom_transfer' %}">
+    <form>
+        {% csrf_token %}
+        <header>
+            <h2 id="running-transfer-title">Room Transfer</h2>
+            <p>Move an ongoing class to another available classroom.</p>
+            <button type="button" class="rt-close" data-transfer-close aria-label="Close">&times;</button>
+            <ol class="rt-progress" aria-label="Transfer progress">
+                <li aria-current="step"><span>1</span>Faculty</li>
+                <li><span>2</span>Class</li>
+                <li><span>3</span>New Room</li>
+                <li><span>4</span>Confirm</li>
+            </ol>
+        </header>
+        <div class="rt-body rt-timeline">
+        <section data-transfer-step="1" aria-labelledby="rt-faculty-heading">
+            <h3 id="rt-faculty-heading" tabindex="-1">Find Faculty Member</h3>
+            <div data-faculty-search>
+                <input type="search" name="employee_search" aria-label="Find faculty member" placeholder="Search by employee name or employee ID" autocomplete="off">
+                <p data-employee-status role="status"></p>
+                <ul class="rt-options" data-employee-results aria-label="Matching faculty"></ul>
+            </div>
+            <div data-selected-faculty hidden>
+                <div class="rt-source-card rt-faculty-card" data-faculty-details></div>
+                <button class="rt-link" type="button" data-change-employee>Change employee</button>
+            </div>
+        </section>
+        <section data-transfer-step="2" aria-labelledby="rt-class-heading" hidden>
+            <h3 id="rt-class-heading" tabindex="-1">Select Subject and Running Class</h3>
+            <label class="rt-field">Subject<select name="subject"></select></label>
+            <p data-class-status role="status"></p>
+            <ul class="rt-options" data-running-classes aria-label="Matching timetable entries"></ul>
+            <div data-transfer-source class="rt-source-card" hidden></div>
+            <label data-transfer-count hidden>Students present
+                <input type="number" name="student_count" min="1" max="99999" step="1" inputmode="numeric">
+                <small>The timetable has no student count. Enter the actual headcount to verify capacity.</small>
+            </label>
+            <fieldset class="rt-duration" data-transfer-duration hidden>
+                <legend>How long should this transfer apply?</legend>
+                <div class="rt-duration-options">
+                    <label><input type="radio" name="scope" value="class" checked> This class only</label>
+                    <label><input type="radio" name="scope" value="hours"> Multiple hours</label>
+                    <label><input type="radio" name="scope" value="day"> Full day</label>
+                    <label><input type="radio" name="scope" value="range"> Custom date range / entire week</label>
+                </div>
+                <div class="rt-duration-fields" data-duration-fields hidden>
+                    <div class="rt-duration-presets" data-week-presets hidden>
+                        <button class="rt-link" type="button" data-week="this">This week</button>
+                        <button class="rt-link" type="button" data-week="next">Next week</button>
+                        <button class="rt-link" type="button" data-week="custom">Custom date range</button>
+                    </div>
+                    <label class="rt-field">Transfer date<input type="date" name="start_date"></label>
+                    <label class="rt-field" data-duration-end hidden>End date<input type="date" name="end_date"></label>
+                    <label class="rt-field" data-duration-time hidden>Start time<input type="time" name="start_time"></label>
+                    <label class="rt-field" data-duration-time hidden>End time<input type="time" name="end_time"></label>
+                </div>
+                <p data-duration-status role="status"></p>
+                <div data-duration-preview></div>
+            </fieldset>
+        </section>
+        <section data-transfer-step="3" aria-labelledby="rt-room-heading" hidden>
+            <h3 id="rt-room-heading" tabindex="-1">Choose Destination Classroom</h3>
+            <div class="rt-room-filters">
+                <label class="rt-field">Building<select name="destination_building"><option value="">All Buildings</option></select></label>
+                <label class="rt-field">Floor<select name="destination_floor"><option value="">All Floors</option></select></label>
+                <button type="button" class="rt-link" data-reset-room-filters disabled>Reset Filters</button>
+            </div>
+            <p class="rt-room-count" data-room-count role="status"></p>
+            <p class="rt-help" data-transfer-room-hint></p>
+            <p class="rt-help" data-room-filter-notice role="status" hidden></p>
+            <div class="rt-destinations" data-transfer-rooms role="group" aria-label="Available classrooms"></div>
+            <section class="rt-source-card rt-room-change" data-room-change aria-labelledby="rt-destination-title" hidden>
+                <h4 id="rt-destination-title" tabindex="-1">Selected Destination Room</h4>
+                <div data-destination-details></div>
+                <div data-room-pair></div>
+                <p data-transfer-capacity role="status"></p>
+                <h4 data-schedule-title></h4>
+                <p data-schedule-status role="status"></p>
+                <div data-room-schedule></div>
+            </section>
+        </section>
+        <section data-transfer-step="4" aria-labelledby="rt-review-heading" hidden>
+            <h3 id="rt-review-heading" tabindex="-1">Review Transfer</h3>
+            <div class="rt-source-card rt-summary" data-transfer-summary></div>
+            <div data-transfer-sessions></div>
+            <fieldset class="rt-reasons">
+                <legend>Why are you transferring this class?</legend>
+                {% for reason in running_transfer_reasons %}
+                <label><input type="radio" name="reason" value="{{ reason }}"><span>{{ reason }}</span></label>
+                {% endfor %}
+            </fieldset>
+            <label class="rt-remarks"><span>Additional remarks <small data-remarks-optional>(Optional)</small></span><textarea name="remarks" rows="2" maxlength="1000" placeholder="Add any additional information..." aria-describedby="running-transfer-remarks-error"></textarea></label>
+            <p class="rt-error" id="running-transfer-remarks-error" hidden>Enter remarks when choosing Other.</p>
+        </section>
+        <p data-transfer-status role="status"></p>
+        </div>
+        <footer>
+            <span class="rt-by">Transferred by: {% if booking_role == 'DOI' %}DOI{% else %}Admin{% endif %} &middot; {{ request.user.get_full_name|default:request.user.username }}</span>
+            <button type="button" data-transfer-back hidden>Back</button>
+            <button type="button" data-transfer-close>Cancel</button>
+            <button type="button" data-transfer-next disabled>Continue</button>
+            <button type="submit" disabled hidden>Transfer Now</button>
+        </footer>
+    </form>
+</dialog>

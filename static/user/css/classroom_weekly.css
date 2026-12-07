@@ -234,7 +234,14 @@ html:has(.cu-timetable-modal[open]) { overflow: hidden; }
 .cu-category-bar{display:inline-block;width:90px;height:7px;background:#52635f;border:1px solid var(--category-border);border-radius:8px;vertical-align:middle}
 .cu-category-bar span{display:block;height:100%;background:var(--category-bg);border-radius:8px}
 .cu-page .cu-grid .cu-category-slot{background:var(--category-bg)!important;color:var(--category-text)!important}
-.cu-category-slot.cu-slot-passed .cu-slot-code{text-decoration:line-through}
+.cu-page .cu-grid .cu-slot-booked.cu-category-slot.cu-slot-passed {
+    background: transparent !important;
+    color: #4b5563 !important;
+}
+.cu-page .cu-grid .cu-slot-passed :is(.cu-slot-code, .cu-slot-faculty, .cu-slot-state) {
+    color: #4b5563;
+    text-decoration: none;
+}
 .cu-room-tile{position:relative;display:flex;align-items:center;justify-content:center;gap:5px;min-width:58px;min-height:36px;padding:7px 9px;border:1px solid var(--status-border);border-bottom:3px solid var(--status-accent);border-radius:6px;background:var(--status-bg);color:#163f35;text-align:center;text-decoration:none;box-sizing:border-box;transition:transform .14s ease,box-shadow .14s ease}
 .cu-room-tile strong{font-size:12px;font-weight:700;line-height:1.2;overflow-wrap:anywhere;color:#163f35}
 .cu-room-category-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--room-accent,#64748b)}

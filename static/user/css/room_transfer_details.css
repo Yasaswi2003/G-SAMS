@@ -1,0 +1,196 @@
+.cu-grid .cu-transferred-slot {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+}
+
+.cu-grid .cu-transferred-slot > .cu-slot-booked { width: 100%; }
+.cu-grid .cu-transferred-slot .cu-slot-view-hint { display: none; }
+.cu-page .cu-grid .cu-transferred-slot > .cu-slot-booked.cu-category-slot:not(.cu-slot-passed) {
+    background: #e6f1fb !important;
+    border-color: #a9c9e3 !important;
+    color: #325572 !important;
+}
+.cu-grid .cu-transfer-indicator { color: #2B63C6; font-size: 10px; line-height: 1.2; }
+.cu-grid .cu-slot-passed .cu-transfer-indicator { color: #4b5563; }
+.cu-page .cu-grid .cu-slot-booked.cu-category-slot.cu-transfer-out {
+    background: #E5E7EB !important;
+    color: #475569 !important;
+    border: 1px solid #CBD5E1 !important;
+}
+.cu-page .cu-grid .cu-transfer-out .cu-transfer-indicator { color: #475569; }
+.cu-page .cu-grid .cu-slot-booked.cu-transfer-focused { outline: 2px solid #0E6251; outline-offset: -2px; }
+.cu-page .cu-transfer-week-nav a[aria-current] { border-color: #0E6251; color: #0E6251; font-weight: 700; }
+.cu-transfer-legend { width: 9px; height: 9px; border: 1px solid #2B63C6; border-radius: 50%; background: #e6f1fb; }
+.cm-dialog.cu-transfer-details {
+    width: min(900px, calc(100vw - 28px));
+    max-height: calc(100dvh - 32px);
+}
+
+.cm-dialog.cu-transfer-details[open] {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.cu-transfer-details::backdrop {
+    background: rgba(16, 30, 34, .16);
+    backdrop-filter: blur(4px);
+}
+
+.cm-dialog.cu-transfer-details > .cm-dialog-head {
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    padding: 10px 18px;
+    border-bottom-color: #e2e8f0;
+}
+
+.cu-transfer-details .cm-dialog-head h2 { font-size: 18px; }
+.cu-transfer-details .cm-dialog-head button { padding: 2px 8px; font-size: 18px; line-height: 1.2; }
+.cu-transfer-details [data-transfer-details-content] { min-height: 0; padding: 14px 18px; overflow: auto; overscroll-behavior: contain; }
+.cu-transfer-detail-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 14px 18px;
+}
+
+.cu-transfer-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 14px;
+}
+.cu-transfer-details .cu-transfer-tabs button { border-color: #dce5e2; font-weight: 600; }
+.cu-transfer-details .cu-transfer-tabs [aria-selected="true"] { background: #eaf5f1; border-color: #8bbab0; }
+.cu-transfer-route-section { grid-column: 1 / -1; }
+.cu-transfer-details [hidden] { display: none !important; }
+.cu-transfer-detail-section { min-width: 0; padding-top: 10px; border-top: 1px solid #e2e8f0; }
+#cuScheduledPanel, .cu-transfer-route-section { padding-top: 0; border-top: 0; }
+.cu-transfer-detail-section h3 { margin: 0 0 8px; color: #005a51; font-size: 14px; }
+
+.cu-transfer-facts,
+.cu-transfer-notes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 16px;
+    margin: 0;
+}
+
+.cu-transfer-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cu-transfer-actor { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.cu-transfer-actor > div { grid-column: span 2; }
+.cu-transfer-actor > :is(.cu-transfer-email, .cu-transfer-actor-time) { grid-column: span 3; }
+.cu-transfer-detail-section dt { color: #64748b; font-size: 11px; font-weight: 600; }
+.cu-transfer-detail-section dd { margin: 2px 0 0; color: #172c28; font-size: 13px; overflow-wrap: anywhere; }
+.cu-transfer-muted { color: #64748b; }
+
+.cu-transfer-route {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.cu-transfer-room {
+    display: grid;
+    gap: 2px;
+    align-self: stretch;
+    align-content: start;
+    padding: 8px 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #f8fafc;
+    overflow-wrap: anywhere;
+}
+
+.cu-transfer-room span { color: #475569; font-size: 12px; }
+.cu-transfer-room span:first-child { color: #005a51; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.cu-transfer-room strong { color: #172c28; font-size: 15px; }
+.cu-transfer-room-number { position: relative; min-width: 0; padding-right: 24px; }
+.cu-transfer-room .cu-transfer-timetable-eye {
+    position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; padding: 1px; border: 0;
+    background: transparent; color: #0E6251; cursor: pointer;
+}
+.cu-transfer-timetable-eye svg { width: 17px; height: 17px; }
+.cu-transfer-timetable-eye:focus-visible { outline: 2px solid #0E6251; outline-offset: 2px; }
+.cu-transfer-timetable {
+    position: fixed; inset: 0; margin: auto; box-sizing: border-box;
+    width: min(1100px, calc(100vw - 32px)); height: min(780px, calc(100dvh - 32px));
+    max-width: none; max-height: none; padding: 0; overflow: hidden;
+    border: 1px solid #d8e4e2; border-radius: 12px; background: #fff;
+    box-shadow: 0 16px 45px rgba(15, 23, 42, .24);
+}
+.cu-transfer-timetable[open] { display: flex; flex-direction: column; }
+.cu-transfer-timetable::backdrop { background: rgba(16, 30, 34, .35); backdrop-filter: blur(2px); }
+.cu-transfer-timetable-head {
+    display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 9px 14px; color: #193f39; background: #fff; border-bottom: 1px solid #d8e4e2;
+}
+.cu-transfer-timetable-head h2 { margin: 0; font-size: 16px; }
+.cu-transfer-timetable-head form { margin: 0; }
+.cu-transfer-timetable-head button {
+    display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+    border: 1px solid #bdd8cd; border-radius: 7px; background: #fff; color: #0e6251; cursor: pointer;
+}
+.cu-transfer-timetable-head button:hover { background: #edf6f2; }
+.cu-transfer-timetable-head button > i { font-size: 22px; }
+.cu-transfer-timetable iframe { display: block; flex: 1; width: 100%; min-height: 0; border: 0; }
+.cu-transfer-route-arrow { color: #005a51; font-size: 20px; }
+.cu-transfer-periods { margin-top: 8px; font-size: 12px; }
+.cu-transfer-periods summary { color: #005a51; cursor: pointer; }
+.cu-transfer-periods .cm-table-wrap { margin-top: 4px; max-height: 180px; overflow: auto; }
+.cu-transfer-periods .cm-table :is(th, td) { padding: 5px 8px; }
+
+.cu-transfer-details-actions,
+.cu-transfer-details-actions [data-transfer-details-actions] {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.cu-transfer-details-actions {
+    justify-content: space-between;
+    padding: 9px 18px;
+    border-top: 1px solid #e2e8f0;
+    background: #fff;
+}
+
+.cu-transfer-details-actions:has([data-transfer-details-actions]:is([hidden], :empty)) { display: none; }
+.cu-transfer-details-actions a {
+    padding: 6px 10px;
+    border: 1px solid #bdd8cd;
+    border-radius: 6px;
+    color: #005a51;
+    text-decoration: none;
+}
+
+.cm-manage .cu-transfer-history-header { position: static; background: transparent; }
+.cu-transfer-history-entry > .cm-table-wrap > .cm-table { min-width: 480px; table-layout: fixed; }
+.cu-transfer-history-entry > .cm-table-wrap > .cm-table th { white-space: normal; }
+.cu-transfer-history-entry > .cm-table-wrap > .cm-table :is(th, td) { overflow-wrap: anywhere; }
+.cu-transfer-history-entry > .cm-table-wrap > .cm-table th:last-child { width: 110px; }
+.cm-manage .cu-transfer-history-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.cm-manage .cu-transfer-history-actions :is(a, button) {
+    box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+    width: 100%; min-height: 30px; margin: 0; padding: 5px 8px;
+    border: 1px solid #0E6251; border-radius: 6px; font-size: 12px;
+    font-weight: 600; line-height: 1.2; text-align: center; white-space: nowrap;
+}
+.cm-manage .cu-transfer-history-actions .cu-transfer-history-view { background: #0E6251; color: #fff; }
+.cm-manage .cu-transfer-history-actions button { background: #fff; color: #0E6251; }
+
+@media (max-width: 480px) {
+    .cu-transfer-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cu-transfer-actor > div,
+    .cu-transfer-actor > :is(.cu-transfer-email, .cu-transfer-actor-time) { grid-column: auto; }
+    .cu-transfer-details [data-transfer-details-content],
+    .cu-transfer-details-actions { padding-inline: 12px; }
+    .cu-transfer-route { gap: 5px; }
+    .cu-transfer-room { padding-inline: 6px; }
+}
+
+@media (max-width: 620px) {
+    .cu-transfer-detail-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}

@@ -15,7 +15,7 @@ from django.shortcuts import render
 from django.views.decorators.http import require_GET
 from django.utils import timezone
 from .booking_workflow import role
-from .models import ClassroomBooking as Booking, ClassroomBookingHistory
+from .models import ClassroomBooking as Booking, ClassroomBookingHistory, ClassroomTransfer
 
 
 def series(qs, field):
@@ -74,7 +74,15 @@ def build_analytics(params, *, snapshot=False, catalog=None, timetable_cache=Non
         if room and room['key'] in keys:
             interval_map[(b.booking_date,room['key'])].append((cu._minutes(b.from_time),cu._minutes(b.to_time)))
     terms, missing_terms, workdays = {}, set(), 0
-    fast_snapshot = snapshot and len(rooms) > 1
+    transfer_days = {
+        day for original_day, destination_day, original, destination in ClassroomTransfer.objects.active()
+        .during(start, end).values_list('class_date', 'destination_date', 'original_room_key', 'destination_room_key')
+        for day in (original_day, destination_day)
+        if day and start <= day <= end and day.weekday() < 5 and (original in keys or destination in keys)
+    }
+    transferred_weeks = {}
+    dated_timetable_rooms = set()
+    fast_snapshot = snapshot and len(rooms) > 1 and not transfer_days
     day = start
     while day <= end:
         is_workday = day.weekday() < 5
@@ -99,7 +107,21 @@ def build_analytics(params, *, snapshot=False, catalog=None, timetable_cache=Non
                     missing_terms.add(term)
                 terms[term] = _compact_timetable(grouped) if snapshot else grouped
             if is_workday and not fast_snapshot:
-                for row in terms[term][cu.DAYS[day.weekday()]]:
+                weekday = cu.DAYS[day.weekday()]
+                day_rows = terms[term][weekday]
+                if day in transfer_days and term not in missing_terms:
+                    monday = day - timedelta(days=day.weekday())
+                    week_key = (term, monday)
+                    if week_key not in transferred_weeks:
+                        grouped = defaultdict(list)
+                        for row in cu._load_timetable(term, by_key, aliases, week_start=monday):
+                            if row['room_key'] in keys and (not params.get('department')
+                                    or cu._normalise(row['dept_code']) == cu._normalise(params['department'])):
+                                grouped[row['weekday']].append(row)
+                        transferred_weeks[week_key] = grouped
+                    day_rows = transferred_weeks[week_key][weekday]
+                for row in day_rows:
+                    dated_timetable_rooms.add(row['room_key'])
                     interval_map[(day,row['room_key'])].append((row['start_minutes'],row['end_minutes']))
         day += timedelta(days=1)
     from .utilization_summary import summarize_utilization, summarize_weekly_snapshot
@@ -133,7 +155,7 @@ def build_analytics(params, *, snapshot=False, catalog=None, timetable_cache=Non
         return {
             'utilization_summary': utilization_summary,
             'missing_terms': sorted(missing_terms),
-            'timetable_room_keys': {
+            'timetable_room_keys': dated_timetable_rooms if transfer_days else {
                 row['room_key'] for grouped in terms.values() for rows in grouped.values() for row in rows
             },
             'rooms_by_key': {room['key']: room for room in rooms},

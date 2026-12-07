@@ -9,8 +9,9 @@ from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.db.models.functions import Trim, Upper
-from django.http import HttpResponse, JsonResponse, Http404, HttpResponseBadRequest, HttpResponseForbidden
+from django.http import HttpResponse, JsonResponse, Http404, HttpResponseBadRequest, HttpResponseForbidden, QueryDict
 from django.shortcuts import render, get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
@@ -350,15 +351,60 @@ def active_timetable_rows(semester):
     )
 
 
-def apply_room_transfers(schedules, transfers, room_by_key):
+def exact_transfer_key(row):
+    return sha256(f"{row['occurrence_key']}:{row['id']}".encode()).hexdigest()
+
+
+def transfer_reservations(row, transfer, transfers):
+    if not transfer.reserved_from or not transfer.reserved_until:
+        return []
+    sessions = sorted((item.from_time, item.to_time) for item in transfers
+                      if item.request_id == transfer.request_id and item.class_date == transfer.class_date
+                      and item.destination_room_key == transfer.destination_room_key)
+    cursor = transfer.reserved_from
+    gaps = []
+    for start, end in sessions:
+        if cursor < start:
+            gaps.append((cursor, start))
+        cursor = max(cursor, end)
+    if cursor < transfer.reserved_until:
+        gaps.append((cursor, transfer.reserved_until))
+    return [{
+        **row, 'occurrence_key': f'{transfer.occurrence_key}:hold:{index}', 'room_transfer_hold': True, 'transfer_id': None,
+        'subject_code': '', 'subject_name': 'Room transfer reservation', 'instructor_id': '', 'instructor_name': '',
+        'section': '', 'batch': '', 'start_time': start.strftime('%H:%M'), 'end_time': end.strftime('%H:%M'),
+        'exact_start': start.isoformat(), 'exact_end': end.isoformat(),
+        'start_minutes': _minutes(start), 'end_minutes': _minutes(end),
+        'duration_minutes': _minutes(end) - _minutes(start),
+    } for index, (start, end) in enumerate(gaps)]
+
+
+def apply_room_transfers(schedules, transfers, room_by_key, *, week_start=None):
+    transfers = [transfer for transfer in transfers if not transfer.withdrawn_at]
     if not transfers:
         return schedules
     by_occurrence = {transfer.occurrence_key: transfer for transfer in transfers}
+    transferred_ids = {transfer.master_timetable_id for transfer in transfers}
+    monday = week_start - timedelta(days=week_start.weekday()) if week_start else None
+    if monday:
+        by_occurrence = {key: transfer for key, transfer in by_occurrence.items()
+                         if monday <= transfer.class_date <= monday + timedelta(days=6)}
+    # The grid represents shared sections in the same room and period as one class.
+    # Resolve older exact overrides back to that shared occurrence before moving rows.
+    for row in schedules:
+        if row.get('id') in transferred_ids and 'occurrence_key' in row:
+            transfer = by_occurrence.get(exact_transfer_key(row))
+            if transfer:
+                by_occurrence.setdefault(row['occurrence_key'], transfer)
     result = []
     for row in schedules:
-        transfer = by_occurrence.get(row.get('occurrence_key'))
+        exact = exact_transfer_key(row) if row.get('id') in transferred_ids and 'occurrence_key' in row else None
+        transfer = by_occurrence.get(exact) or by_occurrence.get(row.get('occurrence_key'))
         if transfer is None:
             result.append(row)
+            continue
+        if transfer.destination_date:
+            # The original occurrence is suppressed. Its dated replacement is added below.
             continue
         if not transfer.destination_room_key:
             result.append({
@@ -370,13 +416,37 @@ def apply_room_transfers(schedules, transfers, room_by_key):
         if room is None:
             result.append(row)
             continue
-        result.append({
+        moved = {
             **row, 'campus': room['campus'], 'campus_key': room['campus_key'],
             'building': room['building'], 'building_key': room['building_key'],
             'room_code': room['room_code'], 'room_name': room['room_name'],
             'room_key': room['key'], 'room_type_label': room['room_type_label'],
             'room_master_match': True, 'transferred': True,
-        })
+        }
+        moved['transfer_id'] = transfer.pk
+        result.append(moved)
+        if row.get('id') == transfer.master_timetable_id:
+            result.extend(transfer_reservations(moved, transfer, transfers))
+    if monday:
+        for transfer in transfers:
+            day = transfer.destination_date
+            room = room_by_key.get(transfer.destination_room_key)
+            if not day or not monday <= day <= monday + timedelta(days=6) or not room:
+                continue
+            start, end = transfer.destination_start, transfer.destination_end
+            result.append({
+                **transfer.schedule_snapshot, 'weekday': DAYS[day.weekday()],
+                'campus': room['campus'], 'campus_key': room['campus_key'],
+                'building': room['building'], 'building_key': room['building_key'],
+                'room_code': room['room_code'], 'room_name': room['room_name'], 'room_key': room['key'],
+                'room_type_label': room['room_type_label'], 'room_master_match': True,
+                'start_time': start.strftime('%H:%M'), 'end_time': end.strftime('%H:%M'),
+                'exact_start': start.isoformat(), 'exact_end': end.isoformat(),
+                'start_minutes': _minutes(start), 'end_minutes': _minutes(end),
+                'duration_minutes': _minutes(end) - _minutes(start),
+                'transferred': True, 'transfer_id': transfer.pk,
+            })
+    result.sort(key=lambda row: (DAYS.index(row['weekday']), row['start_minutes'], row.get('id', 0)))
     return result
 
 
@@ -384,14 +454,15 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
                     room_keys=None, occupancy_only=False, week_start=None, faculty_id=None):
     if week_start is not None:
         monday = week_start - timedelta(days=week_start.weekday())
-        transfers = list(ClassroomTransfer.objects.filter(
-            class_date__range=(monday, monday + timedelta(days=6)),
-        ))
+        overrides = ClassroomTransfer.objects.active().during(monday, monday + timedelta(days=6))
+        if faculty_id:
+            overrides = overrides.filter(faculty_id__iexact=faculty_id)
+        transfers = list(overrides)
         if transfers:
             schedules = _load_timetable(
                 semester, room_by_key, aliases, teacher_email_map, faculty_id=faculty_id,
             )
-            schedules = apply_room_transfers(schedules, transfers, room_by_key)
+            schedules = apply_room_transfers(schedules, transfers, room_by_key, week_start=monday)
             scope = {room_key} if room_key is not None else room_keys
             if scope:
                 schedules = [row for row in schedules if row['room_key'] in scope]
@@ -704,6 +775,7 @@ from .booking_workflow import book_classroom, review_classroom_booking, classroo
 def class_utilization(request):
     from .booking_workflow import role
     active_role = role(request.user)
+    transfer_destination = getattr(request, 'transfer_destination', None)
     revision_context = None
     if request.GET.get('revision'):
         from .booking_revisions import load_draft, RevisionError, return_url
@@ -843,6 +915,8 @@ def class_utilization(request):
     if maintenance_picker and active_role != 'ADMIN':
         return HttpResponseForbidden('Only Admin can schedule classroom maintenance.')
     timetable_popup = not revision_popup and (maintenance_picker or request.GET.get('timetable_popup') == '1' and bool(filters['selected_room_key']))
+    transfer_history_view = bool(timetable_popup and not maintenance_picker and preview_periods
+                                 and request.GET.get('transfer_history') == '1')
     scoped_room = filters['selected_room_key'] if timetable_popup or revision_popup else ''
     timetable_scope = {'room_key': scoped_room} if scoped_room else (
         {'room_keys': {room['key'] for room in filters['room_choices']}}
@@ -898,14 +972,74 @@ def class_utilization(request):
 
     from .booking_workflow import can_book_directly, visible
     booking_role = active_role
+    transfer_picker = (
+        request.GET.get('transfer') == 'running' and booking_role in ('ADMIN', 'DOI')
+        and bool(filters['selected_room_key']) and not maintenance_picker and not revision_popup
+        and not transfer_history_view
+    )
+    transfer_booking_preview = False
+    if (transfer_picker or preview_periods) and booking_role == 'DOI':
+        from .running_transfer import campus_code
+        source_room = room_by_key.get(filters['selected_room_key'])
+        same_campus = bool(request.user.campus and source_room
+                           and campus_code(request.user.campus) == campus_code(source_room['campus_key']))
+        transfer_picker = transfer_picker and same_campus
+        transfer_booking_preview = bool(preview_periods and same_campus)
     is_reviewer = booking_role in ('ADMIN', 'HOD')
     pending_requests_count = 0
 
     booking_events = []
     blocking_events = []
+    transfer_out = []
     if selected_semester:
         try:
-            bookings = visible(request.user, booking_role).select_related(None).select_related(
+            from .room_transfer_history import active_booked_transfers
+            transferred_bookings = active_booked_transfers(range_start, range_end)
+            original_bookings = active_booked_transfers(range_start, range_end, original_dates=True)
+            booking_scope = visible(request.user, booking_role)
+            if booking_role == 'DOI' and (transfer_picker or transfer_booking_preview):
+                booking_scope = ClassroomBooking.objects.filter(status='confirmed')
+            elif booking_role == 'DOI' and transferred_bookings:
+                booking_scope = booking_scope | ClassroomBooking.objects.filter(
+                    pk__in=transferred_bookings, campus_code__iexact=request.user.campus, status='confirmed',
+                )
+            if transfer_destination:
+                focus_booking_ids = [item['booking_id'] for item in transfer_destination['periods']
+                                     if item.get('booking_id')]
+                booking_scope = booking_scope | ClassroomBooking.objects.filter(
+                    pk__in=focus_booking_ids, is_active=True, status='confirmed',
+                )
+            original_scope = booking_scope
+            if booking_role == 'DOI' and request.user.campus:
+                from .running_transfer import campus_code
+                origin_ids = [pk for pk, (_, period) in original_bookings.items()
+                              if campus_code(period['from_room'].split('|')[0]) == campus_code(request.user.campus)]
+                original_scope = original_scope | ClassroomBooking.objects.filter(pk__in=origin_ids, status='confirmed')
+            for booking in original_scope.filter(pk__in=original_bookings, is_active=True, status='confirmed'):
+                group_id, period = original_bookings[booking.pk]
+                if (period['from_room'] not in candidate_room_keys
+                        or (booking.room_key, booking.booking_date.isoformat(), booking.from_time.isoformat(),
+                            booking.to_time.isoformat()) != (
+                            period['to_room'], period.get('new_date', period['date']),
+                            period.get('new_start', period['start']), period.get('new_end', period['end']))):
+                    continue
+                transfer_out.append({
+                    'room_key': period['from_room'], 'weekday': DAYS[date.fromisoformat(period['date']).weekday()],
+                    'start_minutes': _minutes(time.fromisoformat(period['start'])),
+                    'end_minutes': _minutes(time.fromisoformat(period['end'])),
+                    'subject_code': period['subject_code'], 'faculty': period['faculty'],
+                    'group_id': group_id, 'booking_id': booking.pk,
+                })
+            for transfer in ClassroomTransfer.objects.active().filter(
+                class_date__range=(range_start, range_end), original_room_key__in=candidate_room_keys,
+            ).exclude(destination_room_key=''):
+                transfer_out.append({
+                    'room_key': transfer.original_room_key, 'weekday': DAYS[transfer.class_date.weekday()],
+                    'start_minutes': _minutes(transfer.from_time), 'end_minutes': _minutes(transfer.to_time),
+                    'subject_code': transfer.subject_code, 'faculty': transfer.faculty_name,
+                    'transfer_id': transfer.pk,
+                })
+            bookings = booking_scope.select_related(None).select_related(
                 'booked_by', 'reviewed_by',
             ).prefetch_related(None).filter(
                 booking_date__range=(range_start, range_end),
@@ -933,9 +1067,16 @@ def class_utilization(request):
                 t_email = booking.teacher_email or (booked_by.email if booked_by else "") or (f"{t_id}@gitam.edu" if t_id != "Not provided" else "Not provided")
                 sub_code = booking.subject_code or "N/A"
                 sub_name = booking.subject_name or booking.title or "N/A"
+                transfer_group, transfer_period = transferred_bookings.get(booking.pk, (None, {}))
+                if (booking.status != 'confirmed' or transfer_period.get('to_room') != room['key']
+                        or transfer_period.get('new_date', transfer_period.get('date')) != booking.booking_date.isoformat()
+                        or transfer_period.get('new_start', transfer_period.get('start')) != booking.from_time.isoformat()
+                        or transfer_period.get('new_end', transfer_period.get('end')) != booking.to_time.isoformat()):
+                    transfer_group = None
 
                 booking_events.append({
                     "id": booking.id,
+                    "transfer_group": transfer_group,
                     "room_key": room["key"],
                     "weekday": DAYS[booking.booking_date.weekday()],
                     "booking_date": booking.booking_date.isoformat(),
@@ -990,11 +1131,16 @@ def class_utilization(request):
 
     # Weekends toggle: default Monday to Friday; if requested, include Saturday and Sunday
     include_weekends = request.GET.get("include_weekends") in ("1", "true", "on", "yes")
+    if transfer_history_view:
+        include_weekends = selected_date.weekday() >= 5
     visible_days = DAYS if include_weekends else DEFAULT_DAYS
     selected_days = visible_days
 
     # After-hours toggle: default 8 AM – 4 PM; if requested, extend to 10 PM
     include_after_hours = request.GET.get("include_after_hours") in ("1", "true", "on", "yes")
+    if transfer_history_view:
+        include_after_hours = any(start < TIME_START_DEFAULT * 60 or end > TIME_END_DEFAULT * 60
+                                  for start, end in preview_periods)
     effective_time_end = TIME_END_AFTER_HOURS if include_after_hours else TIME_END_DEFAULT
 
     hours_by_day = _scheduled_hours_by_day(filters["classes"], selected_days)
@@ -1006,7 +1152,7 @@ def class_utilization(request):
     scheduled_hours = sum(hours_by_day.values())
     busiest_day = max(hours_by_day, key=hours_by_day.get) if any(hours_by_day.values()) else "—"
 
-    timed_schedules = schedules
+    timed_schedules = [*schedules, *transfer_out]
     if timed_schedules:
         grid_start = min(
             TIME_START_DEFAULT,
@@ -1022,6 +1168,14 @@ def class_utilization(request):
         grid_start, grid_end = TIME_START_DEFAULT, effective_time_end
     if not include_after_hours:
         grid_start, grid_end = TIME_START_DEFAULT, TIME_END_DEFAULT
+    elif transfer_history_view:
+        grid_start = min(grid_start, min(start // 60 for start, _ in preview_periods))
+        grid_end = max(grid_end, max((end + 59) // 60 for _, end in preview_periods))
+    if transfer_destination:
+        grid_start = min(grid_start, min(_minutes(item['destination_start']) // 60
+                                         for item in transfer_destination['periods']))
+        grid_end = max(grid_end, max((_minutes(item['destination_end']) + 59) // 60
+                                     for item in transfer_destination['periods']))
     summary_grid_start, summary_grid_end = grid_start, grid_end
     if selected_maintenance:
         grid_start = min(grid_start, selected_maintenance.start.hour)
@@ -1068,7 +1222,7 @@ def class_utilization(request):
                 available_room_keys.add(room_key)
                 break
 
-    classify_room_cards = bool(filters['selected_floor'] and not filters['selected_room_key'])
+    classify_room_cards = bool(filters['selected_building'] and not filters['selected_room_key'])
     rooms_with_open_slots = set()
     rooms_with_booked_slots = set()
     maintenance_selection_days = set()
@@ -1149,6 +1303,7 @@ def class_utilization(request):
             day_info = annotations[day]
             maintenance_available = (
                 booking_role == 'ADMIN' and bool(filters['selected_room_key']) and not maintenance_picker
+                and not transfer_destination
                 and (not selected_maintenance or TIME_START_DEFAULT <= hour < effective_time_end)
                 and not day_info['is_holiday'] and (booking_date > today or booking_date == today and hour*60 >= current_minutes)
                 and any(room['key'] == filters['selected_room_key'] for room in free_rooms)
@@ -1160,6 +1315,33 @@ def class_utilization(request):
                      and booking['end_minutes'] <= elapsed_minutes)
                 for booking in cell_bookings
             ]
+            display_events = [dict(event, elapsed=event['end_minutes'] <= elapsed_minutes) for event in events]
+            if transfer_destination:
+                focus_periods = [item for item in transfer_destination['periods']
+                                 if item['destination_day'] == booking_date]
+                for item in display_events:
+                    item['transfer_focused'] = any(period.get('transfer_id') == item.get('transfer_id')
+                                                   for period in focus_periods if period.get('transfer_id'))
+                for item in display_bookings:
+                    item['transfer_focused'] = any(period.get('booking_id') == item['id']
+                                                   for period in focus_periods if period.get('booking_id'))
+            historical_events = [
+                event for event in transfer_out
+                if event['weekday'] == day and event['start_minutes'] < (hour + 1) * 60
+                and event['end_minutes'] > hour * 60
+            ]
+            if transfer_picker and not day_info['is_holiday']:
+                source_room = room_by_key.get(filters['selected_room_key'])
+                if source_room and not source_room['maintenance']:
+                    windows = maintenance_windows.get((source_room['key'], booking_date), ())
+                    for item in [*display_events, *display_bookings]:
+                        if (item['elapsed'] or item.get('transferred') or item.get('transfer_group') or item.get('room_transfer_hold')
+                                or item.get('status', 'confirmed') != 'confirmed'
+                                or any(_minutes(window.start) < item['end_minutes']
+                                       and _minutes(window.end) > item['start_minutes'] for window in windows)):
+                            continue
+                        key = f"booking-{item['id']}" if 'status' in item else exact_transfer_key(item)
+                        item['transfer_selection_key'] = f'{booking_date}:{key}'
             grid_row["cells"].append({
                 "day": day,
                 **day_info,
@@ -1175,8 +1357,10 @@ def class_utilization(request):
                                             and _minutes(selected_maintenance.end) > hour*60),
                 "maintenance_focus_start": bool(selected_maintenance and booking_date == selected_maintenance.date
                                                 and hour == selected_maintenance.start.hour),
-                "events": [dict(event, elapsed=event['end_minutes'] <= elapsed_minutes) for event in events],
+                "events": display_events,
                 "bookings": display_bookings,
+                "transfer_out": historical_events,
+                "transfer_focused": any(item.get('transfer_focused') for item in [*display_events, *display_bookings]),
                 "free_rooms": free_rooms,
                 "has_held_requests": any(held["weekday"] == day and held["start_minutes"] < (hour+1)*60 and held["end_minutes"] > hour*60 for held in blocking_events),
                 "has_pending_holds": any(held['status'] == 'pending' and held['weekday'] == day and held['start_minutes'] < (hour+1)*60 and held['end_minutes'] > hour*60 for held in blocking_events),
@@ -1192,10 +1376,15 @@ def class_utilization(request):
             })
         grid_rows.append(grid_row)
 
+    first_focused_cell = next((cell for row in grid_rows for cell in row['cells'] if cell['transfer_focused']), None)
+    if first_focused_cell:
+        first_focused_cell['transfer_focus_start'] = True
+
     # One message per holiday column; prefer an empty cell so existing cards stay readable.
     for day in visible_days:
         holiday_cells = [cell for row in grid_rows for cell in row['cells'] if cell['day'] == day and cell['is_holiday']]
-        empty_cells = [cell for cell in holiday_cells if not cell['events'] and not cell['bookings']]
+        empty_cells = [cell for cell in holiday_cells if not cell['events'] and not cell['bookings']
+                       and not cell['transfer_out']]
         if empty_cells:
             empty_cells[len(empty_cells)//2]['holiday_message'] = True
 
@@ -1313,6 +1502,7 @@ def class_utilization(request):
         summary["classroom_hours_used"] = classroom_minutes / 60
         summary["classroom_hours_available"] = classroom_capacity / 60
     drawer_utilization = None
+    drawer_room_state = ''
     if timetable_popup and filters['selected_room_key'] in room_by_key:
         drawer_room = room_by_key[filters['selected_room_key']]
         drawer_summary = summarize_utilization(
@@ -1323,7 +1513,15 @@ def class_utilization(request):
                       if (day, drawer_room['campus']) in closed_days},
             include_heatmap=False,
         )
-        drawer_utilization = drawer_summary['room_usage'][0]['percent']
+        drawer_usage = drawer_summary['room_usage'][0]
+        drawer_utilization = drawer_usage['percent']
+        if drawer_usage['capacity'] and not drawer_room['maintenance']:
+            if not drawer_usage['minutes']:
+                drawer_room_state = 'Available this week'
+            elif drawer_usage['minutes'] < drawer_usage['capacity']:
+                drawer_room_state = 'Partially booked'
+            else:
+                drawer_room_state = 'Fully booked'
     headers = _day_headers(visible_days, today=reference_day)
     for header in headers:
         header.update(annotations[header['day']])
@@ -1341,15 +1539,18 @@ def class_utilization(request):
             back_query.pop(key, None)
         selection = {'back_to_classrooms_url': '?' + back_query.urlencode()}
     else:
+        usage = {item['key']: item for item in summary['room_usage']} if summary is not None else {}
+        partially_booked = {key for key, item in usage.items() if 0 < item['minutes'] < item['capacity']}
+        fully_booked = {key for key, item in usage.items() if item['capacity'] and item['minutes'] >= item['capacity']}
         selection = selection_context(request, rooms, card_schedules, filters, today,
-                                      partially_booked=rooms_with_open_slots & rooms_with_booked_slots,
+                                      partially_booked=partially_booked | (rooms_with_open_slots & rooms_with_booked_slots),
+                                      fully_booked=fully_booked,
                                       maintenance_windows=maintenance_windows, maintenance_date=reference_day,
                                       grid_hours=(grid_start,grid_end))
         if summary is not None:
-            usage = {item["key"]: item["percent"] for item in summary["room_usage"]}
             for floor in selection["floor_cards"]:
                 for room in floor["classrooms"]:
-                    room["weekly_utilization"] = usage.get(room["key"])
+                    room["weekly_utilization"] = usage.get(room["key"], {}).get('percent')
         if booking_role == 'ADMIN' and selection['selection_step'] == 4 and selection['floor_undo_records']:
             selection['floor_undo_token'] = floor_undo_token(
                 request.user, filters['selected_campus'], filters['selected_building'],
@@ -1366,6 +1567,7 @@ def class_utilization(request):
         "holiday_calendar_available": all(year_available(year) for year in {week_start.year, week_end.year}),
         "design_summary": summary,
         "drawer_utilization": drawer_utilization,
+        "drawer_room_state": drawer_room_state,
         "category_summary": category_summary,
         "idle_rooms": idle_rooms,
         "total_classrooms": total_classrooms,
@@ -1400,7 +1602,7 @@ def class_utilization(request):
         "include_weekends": include_weekends,
         "include_after_hours": include_after_hours,
         "booking_role": booking_role,
-        "can_book": not maintenance_picker and (
+        "can_book": not maintenance_picker and not transfer_history_view and not transfer_destination and (
             revision_context is not None or (
                 can_book_directly(request.user, booking_role)
                 and (booking_role == "ADMIN" or not filters["selected_campus"]
@@ -1413,6 +1615,22 @@ def class_utilization(request):
         "data_error": " ".join(data_errors),
     }
     context['timetable_popup'] = timetable_popup
+    context['transfer_destination_view'] = bool(transfer_destination)
+    context['transfer_destination_weeks'] = transfer_destination['weeks'] if transfer_destination else []
+    context['transfer_history_view'] = transfer_history_view
+    if transfer_history_view:
+        history_url = reverse('room_transfer_history')
+        history_query = QueryDict(request.GET.get('history_query', ''))
+        entry_id = history_query.get('open', '')
+        if re.fullmatch(r'transfer-(?:group|single)-[0-9]+', entry_id):
+            history_url += f'?{history_query.urlencode()}'
+            if not re.fullmatch(r'[0-9]{1,9}', history_query.get('history_scroll', '')):
+                history_url += f'#{entry_id}'
+        context['transfer_history_back_url'] = history_url
+    context['transfer_picker'] = transfer_picker
+    if context.get('booking_role') in ('ADMIN', 'DOI') and not maintenance_picker and not revision_popup:
+        from .running_transfer import REASONS
+        context['running_transfer_reasons'] = REASONS
     context['revision_popup'] = revision_popup
     context['timetable_layout'] = 'workspace/timetable_popup.html' if timetable_popup or revision_popup else 'base.html'
     response = render(request, "workspace/class_utilization.html", context)

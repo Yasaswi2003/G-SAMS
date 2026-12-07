@@ -1,0 +1,84 @@
+<div class="cu-transfer-tabs" role="tablist" aria-label="Period details">
+    <button type="button" role="tab" id="cuScheduledTab" aria-controls="cuScheduledPanel" aria-selected="true">Scheduled Class Details</button>
+    <button type="button" role="tab" id="cuRoomTransferTab" aria-controls="cuRoomTransferPanel" aria-selected="false" tabindex="-1">Room Transfer Details</button>
+</div>
+<section id="cuScheduledPanel" role="tabpanel" aria-labelledby="cuScheduledTab" tabindex="0">
+    <dl class="cu-class-details">
+        <div><dt>Status</dt><dd>{% if period.withdrawn %}Restored{% else %}Transferred{% endif %}</dd></div>
+        <div><dt>Subject code</dt><dd>{{ period.subject_code|default:"—" }}</dd></div>
+        <div><dt>Subject name</dt><dd>{{ period.subject|default:"—" }}</dd></div>
+        <div><dt>Faculty</dt><dd>{{ period.faculty|default:"—" }}</dd></div>
+        <div><dt>Employee ID</dt><dd>{{ faculty_id|default:"—" }}</dd></div>
+        <div><dt>Class / section</dt><dd>{{ class_label|default:"—" }}</dd></div>
+        <div><dt>Students</dt><dd>{{ student_count|default_if_none:"—" }}</dd></div>
+        <div><dt>Classroom</dt><dd>{% if period.withdrawn %}{{ original }}{% else %}{{ destination }}{% endif %}</dd></div>
+        <div><dt>Class date</dt><dd>{% if period.withdrawn %}{{ day|date:"d M Y" }}{% else %}{{ new_day|date:"d M Y" }}{% endif %}</dd></div>
+        <div><dt>Class timing</dt><dd>{% if period.withdrawn %}{{ start|time:"g:i A" }} &ndash; {{ end|time:"g:i A" }}{% else %}{{ new_start|time:"g:i A" }} &ndash; {{ new_end|time:"g:i A" }}{% endif %}</dd></div>
+    </dl>
+</section>
+<div id="cuRoomTransferPanel" class="cu-transfer-detail-grid" role="tabpanel" aria-labelledby="cuRoomTransferTab" tabindex="0" hidden>
+<section class="cu-transfer-detail-section cu-transfer-route-section">
+    <h3>Room Transfer</h3>
+    <div class="cu-transfer-route">
+        {% include 'workspace/transfer_detail_room.html' with label='From room' room=original_room location=original %}
+        <span class="cu-transfer-route-arrow" aria-hidden="true">&rarr;</span>
+        {% include 'workspace/transfer_detail_room.html' with label='To room' room=destination_room location=destination timetable_url=destination_timetable_url %}
+    </div>
+    <dl class="cu-transfer-notes">
+        {% if related_periods|length > 1 %}
+        <div><dt>Affected dates</dt><dd>{{ affected_start|date:"d M Y" }}{% if affected_start != affected_end %} &ndash; {{ affected_end|date:"d M Y" }}{% endif %}</dd></div>
+        <div><dt>Transfer scope</dt><dd>{{ related_periods|length }} periods across {{ affected_day_count }} day{{ affected_day_count|pluralize }}</dd></div>
+        {% else %}
+        <div><dt>Class date</dt><dd>{{ day|date:"d M Y" }}</dd></div>
+        <div><dt>Class timing</dt><dd>{{ start|time:"g:i A" }} &ndash; {{ end|time:"g:i A" }}</dd></div>
+        {% endif %}
+    </dl>
+    {% if related_periods|length > 1 or day != new_day or start != new_start or end != new_end %}
+    <dl class="cu-transfer-notes">
+        <div><dt>Original schedule</dt><dd>{{ day|date:"D, d M Y" }} &middot; {{ start|time:"g:i A" }} &ndash; {{ end|time:"g:i A" }}</dd></div>
+        {% if day != new_day or start != new_start or end != new_end %}
+        <div><dt>New schedule</dt><dd>{{ new_day|date:"D, d M Y" }} &middot; {{ new_start|time:"g:i A" }} &ndash; {{ new_end|time:"g:i A" }}</dd></div>
+        {% endif %}
+    </dl>
+    {% endif %}
+    {% if related_periods|length > 1 %}
+    <details class="cu-transfer-periods">
+        <summary>View affected periods</summary>
+        <div class="cm-table-wrap">
+            <table class="cm-table">
+                <thead><tr><th scope="col">Original schedule</th>{% if has_rescheduled_periods %}<th scope="col">New schedule</th>{% endif %}<th scope="col">Subject</th><th scope="col">Original room</th></tr></thead>
+                <tbody>
+                    {% for item in related_periods %}
+                    <tr><td>{{ item.day|date:"d M Y" }} &middot; {{ item.begin|time:"g:i A" }} &ndash; {{ item.finish|time:"g:i A" }}</td>
+                        {% if has_rescheduled_periods %}<td>{{ item.new_day|date:"d M Y" }} &middot; {{ item.new_begin|time:"g:i A" }} &ndash; {{ item.new_finish|time:"g:i A" }}</td>{% endif %}
+                        <td>{{ item.subject_code|default:item.subject }}{% if item.withdrawn %}<br><small>Withdrawn</small>{% endif %}</td>
+                        <td>{{ item.original }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </details>
+    {% endif %}
+</section>
+<section class="cu-transfer-detail-section">
+    <h3>Transfer Performed By</h3>
+    <dl class="cu-transfer-facts cu-transfer-actor">
+        <div><dt>Name</dt><dd>{{ actor_name|default:"—" }}</dd></div>
+        <div><dt>Employee ID</dt><dd>{{ actor.emp_id|default:"—" }}</dd></div>
+        <div><dt>Role</dt><dd>{{ actor_role|default:"—" }}</dd></div>
+        <div class="cu-transfer-email"><dt>Email</dt><dd>{{ actor.email|default:"—" }}</dd></div>
+        <div class="cu-transfer-actor-time"><dt>Transfer date &amp; time</dt><dd>{{ performed|date:"d M Y" }} &middot; {{ performed|date:"g:i A" }}</dd></div>
+    </dl>
+</section>
+<section class="cu-transfer-detail-section">
+    <h3>Reason and Remarks</h3>
+    <dl class="cu-transfer-notes">
+        <div><dt>Reason for Transfer</dt><dd>{{ reason|default:"—" }}</dd></div>
+        <div><dt>Remarks</dt><dd>{% if remarks %}{{ remarks|linebreaksbr }}{% else %}<span class="cu-transfer-muted">No additional remarks</span>{% endif %}</dd></div>
+    </dl>
+</section>
+</div>
+<template data-transfer-popup-actions>
+    {% if history_url %}<a href="{{ history_url }}" target="_top">Transfer History</a>{% endif %}
+    {% if withdraw_url %}<button type="button" data-withdraw-transfer="{{ withdraw_url }}">Withdraw Transfer</button>{% endif %}
+</template>

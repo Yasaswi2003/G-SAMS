@@ -6,10 +6,11 @@
 <div class="cu-classroom-selection-head"><h2>Choose a classroom</h2>
 <div class="cm-selection-actions">
   <input type="search" class="cu-classroom-search" data-classroom-search aria-label="Search classrooms" placeholder="Search rooms">
-{% if floor_cards and booking_role == 'ADMIN' or floor_cards and booking_role == 'DOI' %}{% include 'workspace/classroom_actions.html' %}{% endif %}
+{% if floor_cards %}{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}{% include 'workspace/classroom_actions.html' with floor_picker=True %}{% endif %}{% endif %}
 </div>
 </div>
 {% if booking_role == 'ADMIN' and floor_cards %}{% include 'workspace/maintenance_selection_bar.html' with date_range=True building_scope=True %}{% endif %}
+{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}{% include 'workspace/maintenance_selection_bar.html' with transfer_selection=True %}{% endif %}
   {% include 'workspace/classroom_status_filters.html' %}
 <div class="cu-floor-accordions">
     {% for floor in floor_cards %}
@@ -39,11 +40,12 @@
     <div><h2>Choose a classroom</h2><p class="cu-selection-note">Availability now &middot; {{ availability_timestamp }}. Maintenance shown for {{ maintenance_date|date:'d M Y' }}. Select any classroom to inspect its weekly timetable.</p></div>
     <div class="cm-selection-actions">
       <input type="search" class="cu-classroom-search" data-classroom-search aria-label="Search classrooms" placeholder="Search classrooms">
-      {% if classroom_cards and booking_role == 'ADMIN' or classroom_cards and booking_role == 'DOI' %}{% include 'workspace/classroom_actions.html' %}{% endif %}
+      {% if classroom_cards %}{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}{% include 'workspace/classroom_actions.html' with floor_picker=True %}{% endif %}{% endif %}
       <a class="cu-button cu-button-primary" href="{{ back_to_floors_url }}">Back to Floors</a>
     </div>
 </div>
 {% if booking_role == 'ADMIN' and classroom_cards %}{% include 'workspace/maintenance_selection_bar.html' with date_range=True undo_token=floor_undo_token %}{% endif %}
+{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}{% include 'workspace/maintenance_selection_bar.html' with transfer_selection=True %}{% endif %}
 {% include 'workspace/classroom_status_filters.html' %}
 <div class="cu-classroom-cards">
     {% regroup classroom_cards by room_group as category_groups %}

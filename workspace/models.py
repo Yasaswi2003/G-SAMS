@@ -571,6 +571,7 @@ class RoomMaster(models.Model):
 class TimeTableMaster(models.Model):
     id = models.IntegerField(primary_key=True, db_column="ID")
     subject_code = models.CharField(max_length=50, null=True)
+    subject_type = models.CharField(max_length=50, null=True)
     subject_name = models.CharField(max_length=150, null=True)
     weekday = models.CharField(max_length=50, null=True)
     from_time = models.TimeField(db_column="FROMTIME", null=True)
@@ -612,20 +613,36 @@ class ClassroomTransferRequest(models.Model):
     initiated_by = models.ForeignKey(User, null=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ('-created_at', '-pk')
 
 
+class ClassroomTransferQuerySet(models.QuerySet):
+    def active(self):
+        return self.filter(withdrawn_at__isnull=True)
+
+    def during(self, first, last):
+        return self.filter(models.Q(class_date__range=(first, last)) | models.Q(destination_date__range=(first, last)))
+
+
 class ClassroomTransfer(models.Model):
+    objects = ClassroomTransferQuerySet.as_manager()
     request = models.ForeignKey(
         ClassroomTransferRequest, null=True, blank=True, on_delete=models.PROTECT, related_name='occurrences',
     )
     occurrence_key = models.CharField(max_length=64)
     master_timetable_id = models.IntegerField()
     class_date = models.DateField(db_index=True)
+    destination_date = models.DateField(null=True, blank=True, db_index=True)
+    destination_start = models.TimeField(null=True, blank=True)
+    destination_end = models.TimeField(null=True, blank=True)
+    schedule_snapshot = models.JSONField(default=dict, blank=True)
     from_time = models.TimeField()
     to_time = models.TimeField()
+    reserved_from = models.TimeField(null=True, blank=True)
+    reserved_until = models.TimeField(null=True, blank=True)
     faculty_id = models.CharField(max_length=50)
     faculty_name = models.CharField(max_length=500)
     subject_code = models.CharField(max_length=50)
@@ -635,16 +652,29 @@ class ClassroomTransfer(models.Model):
     original_location = models.TextField()
     destination_location = models.TextField()
     purpose = models.CharField(max_length=1000)
+    remarks = models.TextField(blank=True, default='')
+    transferred_by_role = models.CharField(max_length=16, blank=True, default='')
     transferred_by = models.ForeignKey(
         User, null=True, on_delete=models.SET_NULL, related_name='classroom_transfers',
     )
     transferred_by_label = models.CharField(max_length=500)
     transferred_at = models.DateTimeField(auto_now_add=True)
+    student_count = models.PositiveIntegerField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_by = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.SET_NULL, related_name='withdrawn_classroom_transfers',
+    )
 
     class Meta:
         ordering = ('-transferred_at', '-pk')
         constraints = [models.UniqueConstraint(
-            fields=('class_date', 'occurrence_key'), name='one_transfer_per_class_occurrence',
+            fields=('class_date', 'occurrence_key'), condition=models.Q(withdrawn_at__isnull=True),
+            name='one_transfer_per_class_occurrence',
+        ), models.CheckConstraint(
+            condition=models.Q(destination_date__isnull=True, destination_start__isnull=True, destination_end__isnull=True)
+            | models.Q(destination_date__isnull=False, destination_start__isnull=False, destination_end__isnull=False,
+                       destination_end__gt=models.F('destination_start')),
+            name='valid_transfer_destination_schedule',
         )]
 
 

@@ -1,0 +1,105 @@
+<dialog id="running-transfer" class="cm-dialog rt-transfer-details"
+        aria-labelledby="running-transfer-title" data-endpoint="{% url 'running_classroom_transfer' %}">
+    <header class="cm-dialog-head"><h2 id="running-transfer-title">Choose Destination Classroom</h2></header>
+    <form class="rt-destination-form">
+        {% csrf_token %}
+        <div class="cm-form-body">
+            <section class="rt-source-summary" aria-labelledby="rt-selected-schedule">
+                <h3 id="rt-selected-schedule">Selected Schedule Details</h3>
+                <p data-rt-source-count></p>
+                <div class="cm-table-wrap rt-source-table">
+                    <table class="cm-table" aria-labelledby="rt-selected-schedule">
+                        <thead>
+                            <tr>
+                                <th scope="col">Original date</th>
+                                <th scope="col">Original time</th>
+                                <th scope="col">Original room</th>
+                                <th scope="col">Class / Section</th>
+                                <th scope="col">Faculty / Employee ID</th>
+                            </tr>
+                        </thead>
+                        <tbody data-rt-source></tbody>
+                    </table>
+                </div>
+            </section>
+            <fieldset class="rt-room-fields" data-rt-room-fields aria-label="Destination classroom" disabled>
+                <div class="cm-fields">
+                    <label>Campus <select name="destination_campus"></select></label>
+                    <label>Building <select name="building"></select></label>
+                    <label>Floor <select name="floor"></select></label>
+                    <label>Classroom Type <select name="classroom_type" required></select></label>
+                    <label>Available Classroom <select name="room" required></select></label>
+                    <label class="rt-change-time-toggle"><input type="checkbox" name="change_time" aria-controls="rt-change-time-fields" aria-expanded="false"> Change Time (Optional)</label>
+                </div>
+                <div id="rt-change-time-fields" class="rt-change-time-fields" hidden>
+                    <div class="cm-fields">
+                        <label>New Start Time <input name="new_start" type="time" step="1"></label>
+                        <label>New End Time <input name="new_end" type="time" step="1"></label>
+                    </div>
+                    <p data-rt-time-duration></p>
+                    <p class="rt-status-conflict" data-rt-time-error role="alert" hidden></p>
+                </div>
+            </fieldset>
+            <label class="cm-stacked-field" data-rt-headcount>Highest class headcount
+                <input type="number" name="student_count" min="1" max="99999" step="1">
+            </label>
+            <label class="cm-stacked-field">Transfer reason
+                <select name="reason" required><option value="">Choose a reason</option>
+                    {% for reason in running_transfer_reasons %}<option>{{ reason }}</option>{% endfor %}
+                </select>
+            </label>
+            <label class="cm-stacked-field">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>
+            <button type="button" data-rt-recheck>Check Availability</button>
+            <section class="rt-validation" aria-label="Transfer validation summary" data-rt-validation aria-live="polite"></section>
+            <p data-rt-error role="alert" hidden></p>
+        </div>
+        <footer class="cm-dialog-footer cm-selection-actions cm-form-actions">
+            <button type="button" data-rt-back>Back</button>
+            <button type="button" data-rt-cancel>Cancel</button>
+            <button type="submit" class="cm-primary rt-submit" disabled>Transfer Now</button>
+        </footer>
+    </form>
+    <div class="rt-availability-loading" data-rt-loading role="status" hidden>
+        <span class="rt-spinner" aria-hidden="true"></span>
+        <strong>Checking classroom availability…</strong>
+        <span>Checking the selected dates and periods.</span>
+    </div>
+</dialog>
+<dialog class="rt-progress" data-rt-progress aria-labelledby="rt-progress-title">
+    <div class="rt-progress-route">
+        <div class="rt-progress-room">
+            <i class="bx bx-buildings" aria-hidden="true"></i>
+            <strong data-rt-source-number></strong>
+            <span data-rt-progress-source></span>
+        </div>
+        <svg class="rt-progress-track" viewBox="0 0 120 42" aria-hidden="true" focusable="false">
+            <path id="rt-progress-curve" d="M8 33 Q60 2 112 33" fill="none" stroke="currentColor"
+                  stroke-width="2.5" stroke-linecap="round" stroke-dasharray="0 6"/>
+            <g class="rt-progress-arrow">
+                <circle r="7" fill="white"/>
+                <path d="M-4 0h8M1-3l3 3-3 3" fill="none" stroke="currentColor"
+                      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                <animateMotion begin="indefinite" dur="1.6s" repeatCount="indefinite" rotate="auto">
+                    <mpath href="#rt-progress-curve"/>
+                </animateMotion>
+            </g>
+        </svg>
+        <div class="rt-progress-room">
+            <i class="bx bx-buildings" aria-hidden="true"></i>
+            <strong data-rt-destination-number></strong>
+            <span data-rt-progress-destination></span>
+        </div>
+    </div>
+    <span class="rt-progress-check" data-rt-progress-check hidden aria-hidden="true">✓</span>
+    <h2 id="rt-progress-title" data-rt-progress-title></h2>
+    <p data-rt-progress-message role="status"></p>
+    <div class="rt-progress-receipt" data-rt-progress-receipt hidden>
+        <div class="rt-progress-room">
+            <strong data-rt-success-room></strong>
+            <span data-rt-success-location></span>
+        </div>
+        <ul data-rt-success-schedule aria-label="Transferred class schedule"></ul>
+    </div>
+    <button type="button" class="cm-primary" data-rt-progress-close hidden>Close</button>
+</dialog>
+<p class="rt-transfer-notice" data-rt-notice role="status" hidden></p>

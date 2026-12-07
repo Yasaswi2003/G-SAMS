@@ -486,9 +486,14 @@ def booking_updates(request):
     from django.db.models import Max, Count
     summary = visible(request.user).aggregate(count=Count('id'), modified=Max('modified_at'), history=Max('history__id'))
     held = Booking.objects.filter(campus_code__iexact=request.user.campus or '', status__in=['pending','hod_approved','confirmed'], is_active=True).aggregate(modified=Max('modified_at'), count=Count('id'))
-    from .models import ClassroomMaintenance
+    from .models import ClassroomMaintenance, ClassroomTransfer
     maintenance = ClassroomMaintenance.objects.aggregate(modified=Max('updated_at'), count=Count('id'))
-    return JsonResponse({'version': str(summary) + str(held) + str(maintenance)})
+    transfers = ClassroomTransfer.objects.all()
+    if role(request.user) != 'ADMIN':
+        campus = (request.user.campus or '__unassigned__').strip() + '|'
+        transfers = transfers.filter(Q(original_room_key__istartswith=campus) | Q(destination_room_key__istartswith=campus))
+    transfer_version = transfers.aggregate(latest=Max('pk'), withdrawn=Max('withdrawn_at'), count=Count('id'))
+    return JsonResponse({'version': str(summary) + str(held) + str(maintenance) + str(transfer_version)})
 
 
 @login_required

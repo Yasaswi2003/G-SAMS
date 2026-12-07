@@ -309,8 +309,9 @@ def affected_bookings(affected, windows, catalog):
                            'blocking': booking.status in ('hod_approved','confirmed'), 'on_hold': booking.status=='pending'})
     terms = {}
     transfers_by_date = defaultdict(list)
-    for transfer in ClassroomTransfer.objects.filter(class_date__in=by_date):
-        transfers_by_date[transfer.class_date].append(transfer)
+    for transfer in ClassroomTransfer.objects.active().filter(Q(class_date__in=by_date) | Q(destination_date__in=by_date)):
+        for day in {transfer.class_date, transfer.destination_date} & by_date.keys():
+            transfers_by_date[day].append(transfer)
     semesters = cu._load_semester_choices()
     for day,spans in by_date.items():
         term = cu.get_current_semester(day)
@@ -318,7 +319,7 @@ def affected_bookings(affected, windows, catalog):
             if term not in semesters:
                 raise ValueError(f'Timetable data is unavailable for {term}. Maintenance overlaps cannot be reviewed.')
             terms[term] = cu._load_timetable(term, by_key, aliases)
-        for row in cu.apply_room_transfers(terms[term], transfers_by_date[day], by_key):
+        for row in cu.apply_room_transfers(terms[term], transfers_by_date[day], by_key, week_start=day):
             if day == now.date() and row['end_minutes'] <= cu._minutes(now.time()):
                 continue
             if row['weekday']==cu.DAYS[day.weekday()] and any(row['start_minutes']<cu._minutes(end) and row['end_minutes']>cu._minutes(start) for start,end in spans):

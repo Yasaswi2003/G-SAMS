@@ -44,7 +44,7 @@ def maintenance_status(windows, full_day, *, details, full_day_label='Under Main
     return state, label, hint
 
 
-def selection_context(request, rooms, schedules, filters, today, *, partially_booked=(), maintenance_windows=None,
+def selection_context(request, rooms, schedules, filters, today, *, partially_booked=(), fully_booked=(), maintenance_windows=None,
                       maintenance_date=None, grid_hours=(8,16)):
     from .classroom_maintenance import covers_full_day
     def link(**updates):
@@ -88,7 +88,9 @@ def selection_context(request, rooms, schedules, filters, today, *, partially_bo
         elif occupied or any(b['status'] in ('hod_approved','confirmed') for b in bookings):state,label='occupied','Occupied now'
         elif bookings:state,label='reserved','On hold now'
         else:state,label='available','Available now'
-        if state != 'maintenance' and room['key'] in partially_booked:
+        if state != 'maintenance' and room['key'] in fully_booked:
+            state, label = 'occupied', 'Fully booked'
+        elif state != 'maintenance' and room['key'] in partially_booked:
             label = 'Partially booked' if state == 'available' else f'Partially booked · {label}'
             state = 'partial'
         room_maintenance = by_room.get(room['key'], ())

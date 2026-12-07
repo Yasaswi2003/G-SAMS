@@ -8,6 +8,7 @@
         <span>Floor {{ room.floor_label }}</span>
         <span>{{ room.category_label }}{% if room.category_key != 'sports' %} &middot; {{ room.room_type_label }}{% endif %}</span>
         <span>Capacity: {{ room.capacity|default_if_none:'Not recorded' }}</span>
+        {% if room.weekly_utilization != None %}<span>Weekly utilization: {{ room.weekly_utilization }}%</span>{% endif %}
         {% if room.maintenance_hint %}<span>{{ room.maintenance_hint }}</span>{% endif %}
     </span>
 </a>
