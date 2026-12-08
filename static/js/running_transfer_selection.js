@@ -319,48 +319,50 @@
         if (!preview) return;
         const building = field('building').value;
         const floor = field('floor').value;
-        const type = field('classroom_type').value;
         const room = field('room').value;
         const count = field('student_count').valueAsNumber || 0;
-        const matchesBuilding = item => item.capacity >= count && (!building || building === item.building);
-        const inBuilding = preview.locations.filter(matchesBuilding);
-        const floors = [...new Set(inBuilding.map(item => item.floor))].sort();
+        const matchesBuilding = item => (item.capacity === null || item.capacity >= count)
+            && (!building || building === item.building);
+        const inBuilding = preview.rooms.filter(matchesBuilding);
+        const floors = [...new Set(preview.buildings.filter(item => !building || item.key === building)
+            .flatMap(item => item.floors))].sort();
         options(field('floor'), 'All floors', floors.map(value => [value, value]));
-        field('floor').value = floors.includes(floor) ? floor : '';
-        const inFloor = preview.rooms.filter(item => matchesBuilding(item)
-            && (!field('floor').value || field('floor').value === item.floor));
-        const types = [['l1', 'L1'], ['l2', 'L2'], ['general', 'General'], ['lab', 'Lab']]
-            .filter(([key]) => inFloor.some(item => item.classroom_type === key));
-        options(field('classroom_type'), 'Choose a classroom type', types);
-        field('classroom_type').disabled = !types.length;
-        if (types.some(([key]) => key === type)) field('classroom_type').value = type;
-        const matching = inFloor.filter(item => item.classroom_type === field('classroom_type').value);
-        const placeholder = types.length
-            ? (type && matching.length ? 'Choose a classroom' : 'Choose a classroom type first')
-            : 'No available classrooms of this type on the selected floor.';
+        const selectedFloor = floors.includes(floor) ? floor : '';
+        field('floor').value = selectedFloor;
+        const matching = inBuilding.filter(item => !selectedFloor || item.floor === selectedFloor);
+        const placeholder = matching.length ? 'Choose a classroom' : 'No available classrooms';
         options(field('room'), placeholder, matching.map(item => [item.key, [
-            `${item.classroom_type === 'lab' ? 'Lab' : 'Room'} ${item.code}`,
+            `Room ${item.code}${item.category ? ` (${item.category})` : ''}`,
             building ? '' : item.building_label,
             field('floor').value ? '' : `Floor ${item.floor}`,
-            `Capacity ${item.capacity}`,
+            item.capacity === null ? 'Capacity not recorded' : `Capacity ${item.capacity}`,
         ].filter(Boolean).join(' · ')]));
         field('room').disabled = !matching.length;
         if (matching.some(item => item.key === room)) field('room').value = room;
+        const status = dialog.querySelector('[data-rt-room-filter-status]');
+        if (matching.length) {
+            report('', status);
+            return;
+        }
+        const scope = selectedFloor ? `on Floor ${selectedFloor}` : building ? 'in this building' : 'on this campus';
+        const otherFloors = building && !matching.length
+            ? [...new Set(preview.rooms.filter(matchesBuilding).map(item => item.floor))].sort()
+            : [];
+        report([
+            `No available classrooms ${scope} for the selected periods.`,
+            otherFloors.length ? `Try ${otherFloors.length === 1 ? 'Floor' : 'floors'} ${otherFloors.join(', ')}.` : '',
+        ].filter(Boolean).join(' '), status);
     }
 
     function availabilityError(error) {
         return error.name === 'TimeoutError' ? 'Availability checking timed out. Try again.' : error.message;
     }
 
-    const validation = dialog.querySelector('[data-rt-validation]');
     const formError = dialog.querySelector('[data-rt-error]');
     const roomFields = dialog.querySelector('[data-rt-room-fields]');
     const progress = document.querySelector('[data-rt-progress]');
-    const recheck = dialog.querySelector('[data-rt-recheck]');
-    const timeToggle = field('change_time');
-    const timeFields = dialog.querySelector('#rt-change-time-fields');
-    const timeError = dialog.querySelector('[data-rt-time-error]');
-    let timeRefresh;
+    let savedTimings = {};
+    let editingPeriod;
     let sourcePeriods = [];
     const clockLabel = value => value.length === 8 && value.endsWith(':00') ? value.slice(0, 5) : value;
 
@@ -375,42 +377,24 @@
         return seconds(end) - seconds(start);
     }
 
-    function firstSourcePeriod() {
-        const order = period => [period.date, period.start, period.end, period.key].join(' ');
-        return sourcePeriods.reduce((first, period) => order(period) < order(first) ? period : first);
-    }
-
     function describeDuration(seconds) {
         return [[Math.floor(seconds / 3600), 'hour'], [Math.floor(seconds / 60) % 60, 'minute'], [seconds % 60, 'second']]
             .filter(([value]) => value > 0)
             .map(([value, unit]) => `${value} ${unit}${value === 1 ? '' : 's'}`).join(' ');
     }
 
-    function destinationTimeOptions() {
-        if (!timeToggle.checked) return {};
-        const start = field('new_start').value;
-        const end = field('new_end').value;
-        if (!start || !end) {
-            report('Enter a new start and end time.', timeError);
-            return null;
-        }
-        const duration = durationInSeconds(start, end);
-        const first = firstSourcePeriod();
-        if (duration <= 0 || duration > durationInSeconds(first.start, first.end)) {
-            report(duration <= 0 ? 'New End Time must be later than New Start Time.'
-                : 'The new duration cannot exceed the original duration.', timeError);
-            return null;
-        }
-        report('', timeError);
-        return {
-            change_time: {start, end},
+    function destinationTimeOptions(timings = savedTimings) {
+        return Object.keys(timings).length ? {
+            period_times: timings,
             after_hours: document.getElementById('cuSchedulePeriod')?.value === '1',
-        };
+        } : {};
     }
 
     function renderSource(periods) {
         sourcePeriods = periods;
         const source = dialog.querySelector('[data-rt-source]');
+        const scroller = source.closest('.rt-source-table');
+        const scrollTop = scroller.scrollTop;
         const dates = new Set(periods.map(period => period.date)).size;
         const rooms = new Set(periods.map(period => period.room)).size;
         dialog.querySelector('[data-rt-source-count]').textContent =
@@ -418,43 +402,109 @@
         source.replaceChildren();
         for (const period of periods) {
             const row = source.insertRow();
-            for (const text of [
-                scheduleDate.format(new Date(period.date)),
-                `${clockLabel(period.start)}–${clockLabel(period.end)}`,
-                period.location,
-                [period.subject_code, period.subject, period.class_label].filter(Boolean).join(' · '),
-                [period.faculty, period.employee_id].filter(Boolean).join(' · '),
-            ]) row.insertCell().textContent = text;
+            row.insertCell().textContent = scheduleDate.format(new Date(period.date));
+            renderTimeCell(row.insertCell(), period);
+            row.insertCell().textContent = period.location;
+            row.insertCell().textContent = [period.subject_code, period.subject, period.class_label].filter(Boolean).join(' · ');
+            row.insertCell().textContent = [period.faculty, period.employee_id].filter(Boolean).join(' · ');
         }
+        scroller.scrollTop = scrollTop;
     }
 
-    function invalidate(message = 'Choose a destination classroom to check availability.', status = '') {
+    function renderTimeCell(cell, period, effective = savedTimings[period.key] || period) {
+        const time = document.createElement('span');
+        time.textContent = `${clockLabel(effective.start)}–${clockLabel(effective.end)}`;
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.dataset.rtInlineEdit = period.key;
+        edit.className = 'rt-inline-edit';
+        edit.textContent = 'Edit';
+        edit.disabled = Boolean(editingPeriod);
+        edit.setAttribute('aria-label', `Edit time for ${period.subject_code || period.subject}, ${periodTime(period)}`);
+        edit.addEventListener('click', () => openTimeEditor(cell, period));
+        cell.replaceChildren(time, edit);
+    }
+
+    function openTimeEditor(cell, period) {
+        if (editingPeriod) return;
+        editingPeriod = period.key;
+        invalidatePendingValidation();
+        roomFields.disabled = true;
+        const editor = document.createElement('div');
+        editor.className = 'rt-inline-time-editor';
+        const effective = savedTimings[period.key] || period;
+        for (const [name, title] of [['start', 'Start Time'], ['end', 'End Time']]) {
+            const label = document.createElement('label');
+            label.textContent = title;
+            const input = document.createElement('input');
+            input.type = 'time';
+            input.step = '1';
+            input.value = effective[name];
+            label.append(input);
+            editor.append(label);
+        }
+        const originalDuration = durationInSeconds(period.start, period.end);
+        const duration = document.createElement('small');
+        duration.textContent = 'Maximum: ' + describeDuration(originalDuration);
+        const error = document.createElement('small');
+        error.className = 'rt-status-conflict';
+        error.setAttribute('role', 'alert');
+        error.hidden = true;
+        const actions = document.createElement('div');
+        actions.className = 'rt-inline-time-actions';
+        const save = document.createElement('button');
+        const cancel = document.createElement('button');
+        save.type = cancel.type = 'button';
+        save.textContent = 'Save';
+        cancel.textContent = 'Cancel';
+        actions.append(save, cancel);
+        editor.append(duration, error, actions);
+        cell.replaceChildren(editor);
+        const [start, end] = editor.querySelectorAll('input');
+        start.focus();
+        for (const button of dialog.querySelectorAll('[data-rt-inline-edit]')) button.disabled = true;
+        save.addEventListener('click', async () => {
+            const editedDuration = durationInSeconds(start.value, end.value);
+            if (!start.value || !end.value || editedDuration <= 0 || editedDuration > originalDuration) {
+                report(editedDuration > originalDuration ? 'The edited time exceeds the original duration.'
+                    : 'Enter an end time later than the start time.', error);
+                (start.value ? end : start).focus();
+                return;
+            }
+            const draft = {...savedTimings};
+            if (durationInSeconds(period.start, start.value) || durationInSeconds(period.end, end.value)) {
+                draft[period.key] = {start: start.value, end: end.value};
+            } else delete draft[period.key];
+            report('', error);
+            renderTimeCell(cell, period, draft[period.key] || period);
+            const failure = await loadDestinations(false, true, draft);
+            if (failure && editingPeriod === period.key && dialog.open) {
+                cell.replaceChildren(editor);
+                report(failure, error);
+                start.focus();
+            } else if (!editingPeriod && dialog.open) {
+                for (const button of dialog.querySelectorAll('[data-rt-inline-edit]')) button.disabled = false;
+                focusPeriodEdit(period.key);
+            }
+        });
+        cancel.addEventListener('click', async () => {
+            editingPeriod = undefined;
+            renderTimeCell(cell, period);
+            for (const button of dialog.querySelectorAll('[data-rt-inline-edit]')) button.disabled = false;
+            focusPeriodEdit(period.key);
+            await loadDestinations(false, true);
+        });
+    }
+
+    function focusPeriodEdit(key) {
+        [...dialog.querySelectorAll('[data-rt-inline-edit]')].find(button => button.dataset.rtInlineEdit === key)?.focus();
+    }
+
+    function invalidate() {
         validated = undefined;
         validatedSelection = undefined;
         validatedRoom = undefined;
         submit.disabled = true;
-        validation.dataset.status = status;
-        validation.textContent = message;
-    }
-
-    function showAvailability(roomReady, issues = {}, schedule) {
-        validation.dataset.status = '';
-        validation.replaceChildren();
-        const faculty = document.createElement('p');
-        faculty.className = issues.faculty ? 'rt-status-conflict' : 'rt-status-available';
-        faculty.textContent = issues.faculty || 'Faculty available';
-        validation.append(faculty);
-        for (const conflict of [issues.room, issues.class].filter(Boolean)) {
-            const line = document.createElement('p');
-            line.className = 'rt-status-conflict';
-            line.textContent = conflict;
-            validation.append(line);
-        }
-        if (roomReady && !Object.keys(issues).length) {
-            const heading = document.createElement('strong');
-            heading.textContent = 'Ready to transfer';
-            validation.append(heading, scheduleSummary(schedule));
-        }
     }
 
     function scheduleSummary(schedule = {}) {
@@ -468,81 +518,72 @@
         return list;
     }
 
-    function invalidatePendingValidation(message) {
+    function invalidatePendingValidation() {
         scheduleRequest?.abort();
         scheduleRequest = undefined;
-        invalidate(message);
+        invalidate();
     }
 
     function populateDestinations(result) {
         preview = result;
         const selectedBuilding = field('building').value;
-        const buildings = [...new Map(result.locations.map(room => [room.building, room.building_label]))];
+        const buildings = result.buildings.map(building => [building.key, building.label]);
         options(field('building'), 'All buildings', buildings);
         if (buildings.some(([key]) => key === selectedBuilding)) field('building').value = selectedBuilding;
         filterDestinations();
-        report(result.schedule_warning || (result.locations.length ? '' : 'No classroom is available for all selected periods.'),
+        report(result.schedule_warning || (result.rooms.length ? '' : 'No classroom is available for all selected periods.'),
             formError);
     }
 
     async function validateRoom() {
+        if (editingPeriod) return;
         scheduleRequest?.abort();
         scheduleRequest = undefined;
         const room = field('room').value;
-        recheck.disabled = !room || !preview;
-        invalidate(preview?.rooms.length ? 'Choose a destination room to validate the transfer.' : undefined);
-        if (!room && preview?.rooms.length) showAvailability('', preview.validation_issues);
+        invalidate();
+        if (!room && preview?.rooms.length) report(Object.values(preview.validation_issues || {}).join('\n'), formError);
         if (!room || !preview) return;
         const timeOptions = destinationTimeOptions();
-        if (!timeOptions) return;
         const controller = new AbortController();
         scheduleRequest = controller;
         const details = {
             room, student_count: field('student_count').valueAsNumber,
             destination_campus: field('destination_campus').value, keep_schedule: true, ...timeOptions,
         };
-        invalidate('Checking faculty and room availability…');
         report('', formError);
         try {
             const selection = state.selected;
-            const result = await request('validate_destination', selection, details, controller.signal);
+            await request('validate_destination', selection, details, controller.signal);
             if (controller.signal.aborted || selection !== state.selected) return;
             validated = details;
             validatedSelection = selection;
             validatedRoom = preview.rooms.find(item => item.key === room);
-            showAvailability(true, {}, result.schedule);
             submit.disabled = false;
         } catch (error) {
             if (!controller.signal.aborted) {
-                invalidate(availabilityError(error), 'conflict');
-                if (error.validationIssues) showAvailability(false, error.validationIssues);
+                report(availabilityError(error), formError);
             }
         } finally {
             if (scheduleRequest === controller) scheduleRequest = undefined;
         }
     }
 
-    async function loadDestinations(initial = false, preserveFilters = false) {
-        clearTimeout(timeRefresh);
+    async function loadDestinations(initial = false, preserveFilters = false, draft = null) {
         const previousRoom = preserveFilters ? field('room').value : '';
         if (!preserveFilters) {
             options(field('building'), 'All buildings', []);
             options(field('floor'), 'All floors', []);
-            options(field('classroom_type'), 'Choose a classroom type', []);
-            options(field('room'), 'Choose a classroom type first', []);
+            options(field('room'), 'Choose a classroom', []);
         }
-        const timeOptions = destinationTimeOptions();
+        const timeOptions = destinationTimeOptions(draft ?? savedTimings);
         invalidatePendingValidation();
         preview = undefined;
-        recheck.disabled = true;
         field('room').disabled = true;
+        report('', dialog.querySelector('[data-rt-room-filter-status]'));
         report('', formError);
-        if (!timeOptions) return;
         if (!preserveFilters) {
             setLoading(true);
             roomFields.disabled = true;
-        } else {
-            invalidate('Checking classroom availability for the selected time…');
         }
         if (initial) dialog.showModal();
         const minimumLoadingTime = preserveFilters ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, 350));
@@ -554,38 +595,35 @@
                 keep_schedule: true, destination_campus: initial ? '' : field('destination_campus').value, ...timeOptions,
             }, controller.signal);
             if (controller.signal.aborted || selected !== state.selected || !dialog.open) return;
+            if (draft !== null) {
+                savedTimings = draft;
+                editingPeriod = undefined;
+            }
             options(field('destination_campus'), 'Choose a campus', result.campuses.map(campus => [campus, campus]));
             field('destination_campus').value = result.campus;
             dialog.querySelector('[data-rt-headcount]').hidden = !result.needs_count;
             field('student_count').required = result.needs_count;
-            renderSource(result.periods);
+            if (draft === null) renderSource(result.periods);
             populateDestinations(result);
             const issues = {...result.validation_issues};
             const conflict = previousRoom && !field('room').value && result.conflicts?.find(item => item.key === previousRoom);
             if (conflict) issues.room = `${conflict.room} is unavailable.\n${conflict.periods.join('\n')}`;
-            if (result.rooms.length || Object.keys(issues).length) {
-                showAvailability(false, issues);
-            }
+            if (Object.keys(issues).length) report(Object.values(issues).join('\n'), formError);
         } catch (error) {
-            if (!controller.signal.aborted) invalidate(availabilityError(error), 'conflict');
+            if (!controller.signal.aborted) {
+                if (draft !== null) {
+                    return availabilityError(error);
+                } else report(availabilityError(error), formError);
+            }
         } finally {
             await minimumLoadingTime;
             if (scheduleRequest === controller) {
                 scheduleRequest = undefined;
-                roomFields.disabled = !field('destination_campus').value;
+                roomFields.disabled = Boolean(editingPeriod) || !field('destination_campus').value;
                 setLoading(false);
                 if (preserveFilters && preview && field('room').value) await validateRoom();
             }
         }
-    }
-
-    function queueTimeRefresh() {
-        clearTimeout(timeRefresh);
-        invalidatePendingValidation();
-        preview = undefined;
-        field('room').disabled = true;
-        recheck.disabled = true;
-        if (destinationTimeOptions()) timeRefresh = setTimeout(() => loadDestinations(false, true), 250);
     }
 
     async function proceed() {
@@ -593,9 +631,8 @@
         requestPending = true;
         synchronize();
         form.reset();
-        timeToggle.setAttribute('aria-expanded', 'false');
-        timeFields.hidden = true;
-        report('', timeError);
+        savedTimings = {};
+        editingPeriod = undefined;
         options(field('destination_campus'), 'Choose a campus', []);
         renderSource([]);
         try {
@@ -690,7 +727,7 @@
         state.filter = filter.checked;
         publish();
     });
-    const destinationFilters = ['building', 'floor', 'classroom_type', 'room'];
+    const destinationFilters = ['building', 'floor', 'room'];
     for (const name of [...destinationFilters.slice(0, -1), 'student_count']) {
         field(name).addEventListener('change', () => {
             if (name !== 'student_count') {
@@ -703,32 +740,11 @@
         });
     }
     field('room').addEventListener('change', validateRoom);
-    timeToggle.addEventListener('change', () => {
-        timeFields.hidden = !timeToggle.checked;
-        timeToggle.setAttribute('aria-expanded', String(timeToggle.checked));
-        report('', timeError);
-        if (timeToggle.checked) {
-            const first = firstSourcePeriod();
-            field('new_start').value = first.start;
-            field('new_end').value = first.end;
-            const duration = describeDuration(durationInSeconds(first.start, first.end));
-            const groupNote = sourcePeriods.length > 1
-                ? ' Times are relative to the first period. The same start and end adjustments apply to each period.' : '';
-            dialog.querySelector('[data-rt-time-duration]').textContent =
-                `Original duration: ${duration}. Maximum transfer duration: ${duration}.${groupNote}`;
-        }
-        queueTimeRefresh();
-    });
-    for (const name of ['new_start', 'new_end']) field(name).addEventListener('input', queueTimeRefresh);
-    recheck.addEventListener('click', validateRoom);
     field('destination_campus').addEventListener('change', () => loadDestinations());
     field('student_count').addEventListener('input', () => {
-        if (preview) invalidatePendingValidation('Rechecking classroom capacity?');
+        if (preview) invalidatePendingValidation();
     });
-    dialog.addEventListener('close', () => {
-        clearTimeout(timeRefresh);
-        scheduleRequest?.abort();
-    });
+    dialog.addEventListener('close', () => scheduleRequest?.abort());
 
     const progressTitle = progress.querySelector('[data-rt-progress-title]');
     const progressMessage = progress.querySelector('[data-rt-progress-message]');
@@ -772,11 +788,12 @@
     progressClose.addEventListener('click', () => progress.close());
     progress.addEventListener('close', () => {
         if (completedTimetable) (hostingFrame ? window.parent.location : location).assign(completedTimetable);
+        else if (dialog.open) validateRoom();
     });
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (saving || scheduleRequest || !validated || !validatedRoom || validatedSelection !== state.selected) return;
+        if (saving || editingPeriod || scheduleRequest || !validated || !validatedRoom || validatedSelection !== state.selected) return;
         const details = validated;
         const destination = validatedRoom;
         const back = dialog.querySelector('[data-rt-back]');
@@ -807,8 +824,8 @@
             progress.querySelector('[data-rt-success-schedule]').replaceChildren(...scheduleSummary(result.schedule).children);
             showProgress('success', 'Class transferred successfully.');
         } catch (error) {
-            invalidate(error.message, 'conflict');
-            if (error.validationIssues) showAvailability(false, error.validationIssues);
+            invalidate();
+            report(error.message, formError);
             showProgress('error', 'Transfer could not be completed', error.message);
         } finally {
             saving = back.disabled = cancelButton.disabled = false;

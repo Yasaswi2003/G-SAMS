@@ -389,6 +389,8 @@ class ClassroomTransferTests(TransactionTestCase):
             weeks = destination_view.context['transfer_destination_weeks']
             self.assertEqual(len(weeks), 2)
             self.assertContains(destination_view, 'cu-transfer-focused', count=3)
+            self.assertNotContains(destination_view, 'data-transfer-details="')
+            self.assertRegex(destination_view.content.decode(), r'<button[^>]+cu-transfer-focused[^>]+\bdisabled\b')
             other_cell = next(cell for row in destination_view.context['grid_rows'] if row['start_time'] == '14:00'
                               for cell in row['cells'] if cell['day'] == 'Monday')
             self.assertEqual(other_cell['events'][0]['subject_code'], 'OTHER')
@@ -901,7 +903,7 @@ class ClassroomTransferTests(TransactionTestCase):
                     ClassroomTransfer.objects.all().delete()
                     ClassroomTransferRequest.objects.all().delete()
 
-    def test_optional_time_change_rechecks_every_occurrence_and_preserves_dates(self):
+    def test_individual_time_edits_recheck_every_occurrence_and_preserve_dates(self):
         self.client.force_login(self.admin)
         source, destination = 'VSP|ICT|101', 'VSP|LIB|201'
         RoomMaster.objects.using('GITAM').filter(pk__in=(2, 3)).update(capacity=60)
@@ -936,20 +938,32 @@ class ClassroomTransferTests(TransactionTestCase):
             self.assertEqual(original[week[0]['key']]['end'], '12:00:00')
             for start, end, message in (
                 ('11:00', '13:30', 'cannot exceed the original duration'),
-                ('11:00', '11:50', 'New End Time must be later'),
                 ('11:00', '10:00', 'New End Time must be later'),
                 ('07:00', '09:00', 'choose a time within 08:00'),
             ):
-                self.assertContains(submit('validate_destination', **details, change_time={'start': start, 'end': end}),
+                self.assertContains(submit('validate_destination', **details, period_times={
+                    week[0]['key']: {'start': start, 'end': end},
+                }),
                                     message, status_code=400)
-
-            details['change_time'] = {'start': '11:00', 'end': '13:00'}
+            self.assertContains(submit('validate_destination', **details, period_times={
+                week[1]['key']: {'start': '14:00', 'end': '15:00'},
+            }), 'cannot exceed the original duration', status_code=400)
+            self.assertContains(submit('preview', **details, period_times={
+                week[0]['key']: {'start': '12:00', 'end': '13:20'},
+            }), 'selected periods overlap', status_code=400)
+            self.assertContains(submit('validate_destination', **details, period_times={
+                week[0]['key']: {'date': wednesday.isoformat(), 'start': '11:00', 'end': '13:00'},
+            }), 'only a start and end time', status_code=400)
+            details['period_times'] = {
+                week[0]['key']: {'start': '11:00', 'end': '13:00'},
+                week[1]['key']: {'start': '14:00', 'end': '14:50'},
+            }
             checked = submit('validate_destination', **details)
             self.assertEqual(checked.status_code, 200, checked.content)
             schedule = checked.json()['schedule']
             self.assertEqual(schedule[week[0]['key']], {'date': self.day.isoformat(), 'start': '11:00:00', 'end': '13:00:00'})
             self.assertEqual(schedule[week[1]['key']], {'date': self.day.isoformat(), 'start': '14:00:00', 'end': '14:50:00'})
-            self.assertEqual(schedule[week[2]['key']], {'date': wednesday.isoformat(), 'start': '10:30:00', 'end': '11:20:00'})
+            self.assertEqual(schedule[week[2]['key']], {'date': wednesday.isoformat(), 'start': '09:30:00', 'end': '10:20:00'})
             alternate = submit('validate_destination', **{**details, 'room': 'VSP|LIB|202'})
             self.assertContains(alternate, 'Under maintenance', status_code=400)
 
@@ -980,9 +994,9 @@ class ClassroomTransferTests(TransactionTestCase):
                 'class_date', 'destination_date', 'from_time', 'to_time', 'destination_start', 'destination_end',
             )), [(self.day, self.day, time(10), time(12), time(11), time(13)),
                   (self.day, self.day, time(13), time(13, 50), time(14), time(14, 50)),
-                  (wednesday, wednesday, time(9, 30), time(10, 20), time(10, 30), time(11, 20))])
+                  (wednesday, None, time(9, 30), time(10, 20), None, None)])
 
-    def test_destination_classroom_types_follow_the_timetable_subject_classification(self):
+    def test_all_available_classroom_categories_are_offered_for_any_subject_type(self):
         self.client.force_login(self.admin)
         rooms = RoomMaster.objects.using('GITAM')
         timetable = TimeTableMaster.objects.using('GITAM')
@@ -1005,49 +1019,48 @@ class ClassroomTransferTests(TransactionTestCase):
             period = response.json()['periods'][0]
             return {'selected': [{'key': period['key'], 'room': source}], 'keep_schedule': True, 'student_count': 30}
 
-        variants = [
-            ('VSP|ICT|101', 'VSP|LIB|201', 'l2'),
-            ('VSP|LIB|201', 'VSP|LIB|203', 'general'),
-            ('VSP|LIB|203', 'VSP|ICT|101', 'l1'),
-        ]
+        rooms.create(pk=7, campus_code='VSP', building_code='LIB', building_name='LIB',
+                     floor_code='1', room_code='205', room_category='L1',
+                     capacity=60, is_active=True, current_status='A')
+        rooms.create(pk=8, campus_code='VSP', building_code='LIB', building_name='LIB',
+                     floor_code='0', room_code='206', room_category='Class Room',
+                     capacity=None, is_active=True, current_status='A')
+        source = 'VSP|ICT|101'
+        expected = {'VSP|LIB|201', 'VSP|LIB|203', 'VSP|LIB|204', 'VSP|LIB|205', 'VSP|LIB|206'}
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(8))):
-            for source, destination, expected_type in variants:
-                with self.subTest(source=source):
-                    _, building, room = source.split('|')
-                    timetable.filter(pk__in=(1, 3)).update(
-                        subject_type='T', building_name=building, room_number=room,
-                    )
+            for subject_type, destination in (('T', 'VSP|LIB|204'), ('P', 'VSP|LIB|201'), (None, 'VSP|LIB|206')):
+                with self.subTest(subject_type=subject_type):
+                    timetable.filter(pk__in=(1, 3)).update(subject_type=subject_type)
                     details = selection(source)
                     preview = submit('preview', **details)
                     self.assertEqual(preview.status_code, 200, preview.content)
-                    offered = {item['key']: item['classroom_type'] for item in preview.json()['rooms']}
-                    self.assertEqual(offered[destination], expected_type)
-                    self.assertNotIn('VSP|LIB|204', offered)
-                    checked = submit('validate_destination', **details, room=destination)
-                    self.assertEqual(checked.status_code, 200, checked.content)
+                    self.assertEqual({item['key'] for item in preview.json()['rooms']}, expected)
+                    library = next(item for item in preview.json()['buildings'] if item['key'] == 'VSP|LIB')
+                    self.assertIn('0', library['floors'])
+                    missing_capacity = next(item for item in preview.json()['rooms'] if item['key'] == 'VSP|LIB|206')
+                    self.assertEqual(missing_capacity['floor'], '0')
+                    self.assertIsNone(missing_capacity['capacity'])
+                    self.assertEqual({item['category'] for item in preview.json()['rooms']},
+                                     {'Lab', 'L1', 'L2', 'General', 'Class Room'})
+                    response = submit('validate_destination', **details, room=destination)
+                    self.assertEqual(response.status_code, 200, response.content)
+                    saved = submit('save', **details, room=destination, reason='Faculty request')
+                    self.assertEqual(saved.status_code, 200, saved.content)
+                    transfer = ClassroomTransfer.objects.get()
+                    self.assertEqual(
+                        (transfer.class_date, transfer.from_time, transfer.to_time, transfer.destination_room_key),
+                        (self.day, time(10), time(11), destination),
+                    )
+                    ClassroomTransfer.objects.all().delete()
 
-            lab = 'VSP|LIB|204'
-            timetable.filter(pk__in=(1, 3)).update(subject_type='P')
-            details = selection('VSP|LIB|203')
-            preview = submit('preview', **details)
-            self.assertEqual([(item['key'], item['classroom_type']) for item in preview.json()['rooms']], [(lab, 'lab')])
-            self.assertContains(submit('save', **details, room='VSP|LIB|201', reason='Faculty request'),
-                                'classroom type is incompatible', status_code=400)
-            self.assertFalse(ClassroomTransfer.objects.exists())
-            saved = submit('save', **details, room=lab, reason='Faculty request')
-            self.assertEqual(saved.status_code, 200, saved.content)
-            transfer = ClassroomTransfer.objects.get()
-            self.assertEqual((transfer.class_date, transfer.from_time, transfer.to_time, transfer.destination_room_key),
-                             (self.day, time(10), time(11), lab))
-            ClassroomTransfer.objects.all().delete()
-
-            timetable.filter(pk__in=(1, 3)).update(subject_type=None)
-            self.assertContains(submit('preview', **selection('VSP|LIB|203')),
-                                'Classroom type could not be verified', status_code=400)
-            timetable.filter(pk=2).update(subject_type='TP', subject_code='CS101')
-            timetable.filter(pk__in=(1, 3)).update(subject_type='TP', subject_code='CS101P')
-            paired_preview = submit('preview', **selection('VSP|LIB|203'))
-            self.assertEqual([item['key'] for item in paired_preview.json()['rooms']], [lab])
+            ClassroomBooking.objects.create(
+                booked_by=self.admin, campus_code='VSP', building_name='LIB', room_code='206',
+                room_key='VSP|LIB|206', booking_date=self.day, from_time=time(10, 30), to_time=time(11, 30),
+                semester_flag=self.term, status='confirmed', title='Room with unrecorded capacity already booked',
+            )
+            preview = submit('preview', **selection(source))
+            self.assertEqual(preview.status_code, 200, preview.content)
+            self.assertEqual({room['key'] for room in preview.json()['rooms']}, expected - {'VSP|LIB|206'})
 
     def test_rescheduled_booking_can_change_campus_and_restores_original_time(self):
         source, destination = 'VSP|ICT|101', 'BLR|MAIN|101'
@@ -1090,7 +1103,8 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertEqual([(row['start_time'], cell['day']) for row in view.context['grid_rows']
                           for cell in row['cells'] if cell.get('transfer_focused')],
                          [('13:00', 'Saturday'), ('14:00', 'Saturday')])
-        self.assertContains(view, f'data-transfer-details="{detail}"')
+        self.assertNotContains(view, f'data-transfer-details="{detail}"')
+        self.assertRegex(view.content.decode(), r'<button[^>]+cu-transfer-focused[^>]+\bdisabled\b')
         self.client.force_login(self.admin)
         destination_popup = self.client.get(reverse('class_utilization'), {
             'room': destination, 'date': next_saturday.isoformat(), 'timetable_popup': '1',

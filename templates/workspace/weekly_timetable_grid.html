@@ -56,7 +56,7 @@
                             {% if class.transfer_selection_key %}<div class="rt-pickable-slot">{% include 'workspace/transfer_timetable_checkbox.html' with entry=class subject=class.subject_name %}{% endif %}
                             {% if class.transfer_id %}<div class="cu-transferred-slot">{% endif %}
                             <button type="button" class="cu-slot-booked cu-category-slot cu-category-{{ maintenance_room.category_key }}{% if class.elapsed and not class.transfer_focused %} cu-slot-passed{% endif %}{% if class.transfer_focused %} cu-transfer-focused{% endif %}"
-                                {% if class.transfer_id %}data-transfer-details="{% url 'room_transfer_details' 'occurrence' class.transfer_id %}"{% endif %}
+                                {% if transfer_destination_view %}disabled{% elif class.transfer_id %}data-transfer-details="{% url 'room_transfer_details' 'occurrence' class.transfer_id %}"{% endif %}
                                 data-kind="class"
                                 data-title="{{ class.subject_name }}"
                                 data-teacher="{{ class.instructor_name|default:'Not provided' }}"
@@ -71,11 +71,11 @@
                                 data-date="{{ cell.booking_date }}"
                                 data-time="{{ class.start_time }}â€“{{ class.end_time }}"
                                 data-status="{% if class.transferred %}Transferred{% else %}Scheduled Class{% endif %}"
-                                title="{{ class.subject_code }} - {{ class.instructor_name }}. Click for full details."
-                                aria-label="View details: {{ class.subject_code }}, {{ class.instructor_name }}">
+                                title="{{ class.subject_code }} - {{ class.instructor_name }}{% if not transfer_destination_view %}. Click for full details.{% endif %}"
+                                aria-label="{% if not transfer_destination_view %}View details: {% endif %}{{ class.subject_code }}, {{ class.instructor_name }}">
                                 <span class="cu-slot-dot"></span>
                                 <span class="cu-slot-content"><span class="cu-slot-code">{{ class.subject_code|default:'Class' }}</span><span class="cu-slot-faculty">{{ class.instructor_name|default:'Faculty not provided' }}</span>{% if class.transferred %}<span class="cu-transfer-indicator">Transferred{% if class.transfer_id and class.room_key != selected_room_key %} &middot; Room {{ class.room_code }}{% endif %}</span>{% endif %}</span>
-                                <i class="bx bx-info-circle cu-slot-view-hint"></i>
+                                {% if not transfer_destination_view %}<i class="bx bx-info-circle cu-slot-view-hint"></i>{% endif %}
                             </button>
                             {% if class.transfer_id %}</div>{% endif %}
                             {% if class.transfer_selection_key %}</div>{% endif %}
@@ -84,9 +84,9 @@
 
                             {% for transfer in cell.transfer_out %}
                             <button type="button" class="cu-slot-booked cu-category-slot cu-transfer-out"
-                                {% if transfer.transfer_id %}data-transfer-details="{% url 'room_transfer_details' 'occurrence' transfer.transfer_id %}"{% else %}data-transfer-details="{% url 'room_transfer_details' 'booking' transfer.group_id %}?booking={{ transfer.booking_id }}"{% endif %}
+                                {% if transfer_destination_view %}disabled{% elif transfer.transfer_id %}data-transfer-details="{% url 'room_transfer_details' 'occurrence' transfer.transfer_id %}"{% else %}data-transfer-details="{% url 'room_transfer_details' 'booking' transfer.group_id %}?booking={{ transfer.booking_id }}"{% endif %}
                                 data-subject-code="{{ transfer.subject_code }}"
-                                aria-label="View transfer details: {{ transfer.subject_code }}, {{ transfer.faculty }}">
+                                aria-label="{% if not transfer_destination_view %}View transfer details: {% endif %}{{ transfer.subject_code }}, {{ transfer.faculty }}">
                                 <span class="cu-slot-content"><span class="cu-slot-code">{{ transfer.subject_code|default:'Class' }}</span><span class="cu-slot-faculty">{{ transfer.faculty|default:'Faculty not provided' }}</span><span class="cu-transfer-indicator">Transferred</span></span>
                             </button>
                             {% endfor %}
@@ -96,7 +96,7 @@
                             {% if booking.transfer_selection_key %}<div class="rt-pickable-slot">{% include 'workspace/transfer_timetable_checkbox.html' with entry=booking subject=booking.subject_name %}{% endif %}
                             {% if booking.transfer_group %}<div class="cu-transferred-slot">{% endif %}
                             <button type="button" class="cu-slot-booked cu-slot-user-booking cu-category-slot cu-category-{{ booking.category_key }} cu-status-{{ booking.status }}{% if booking.elapsed and not booking.transfer_focused %} cu-slot-passed{% endif %}{% if booking.transfer_focused %} cu-transfer-focused{% endif %}"
-                                {% if booking.transfer_group %}data-transfer-details="{% url 'room_transfer_details' 'booking' booking.transfer_group %}?booking={{ booking.id }}"{% endif %}
+                                {% if transfer_destination_view %}disabled{% elif booking.transfer_group %}data-transfer-details="{% url 'room_transfer_details' 'booking' booking.transfer_group %}?booking={{ booking.id }}"{% endif %}
                                 data-kind="booking"
                                 data-booking-id="{{ booking.id }}"
                                 data-room-key="{{ booking.room_key }}"
@@ -122,11 +122,11 @@
                                 data-reviewer="{{ booking.reviewed_by }}"
                                 data-reviewed-at="{{ booking.reviewed_at }}"
                                 data-admin-comment="{{ booking.admin_comment }}"
-                                title="{{ booking.get_status_display|default:booking.status_label }} - {{ booking.teacher_name }}. Click for full details."
-                                aria-label="View details: {{ booking.subject_code }}, {{ booking.teacher_name }}, {{ booking.status_label }}">
+                                title="{{ booking.get_status_display|default:booking.status_label }} - {{ booking.teacher_name }}{% if not transfer_destination_view %}. Click for full details.{% endif %}"
+                                aria-label="{% if not transfer_destination_view %}View details: {% endif %}{{ booking.subject_code }}, {{ booking.teacher_name }}, {{ booking.status_label }}">
                                 <span class="cu-slot-dot"></span>
                                 <span class="cu-slot-content"><span class="cu-slot-code">{{ booking.subject_code|default:'Classroom booking' }}</span><span class="cu-slot-faculty">{{ booking.teacher_name|default:'Faculty not provided' }}</span>{% if booking.transfer_group %}<span class="cu-transfer-indicator">Transferred{% if booking.room_key != selected_room_key %} &middot; Room {{ booking.room_code }}{% endif %}</span>{% else %}<span class="cu-slot-state">{% if booking.status == 'pending' %}Pending ? On hold{% elif booking.status == 'changes_requested' %}Changes Requested{% else %}{{ booking.status_label }}{% endif %}</span>{% endif %}</span>
-                                <i class="bx bx-info-circle cu-slot-view-hint"></i>
+                                {% if not transfer_destination_view %}<i class="bx bx-info-circle cu-slot-view-hint"></i>{% endif %}
                             </button>
                             {% if booking.transfer_group %}</div>{% endif %}
                             {% if booking.transfer_selection_key %}</div>{% endif %}

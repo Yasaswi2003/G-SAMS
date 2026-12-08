@@ -13,6 +13,11 @@
 
 [data-rt-toolbar] button { padding: 4px 8px; }
 
+.cu-panel[data-rt-timetable] { overflow: visible; }
+.cu-popup-page [data-rt-timetable] > .cu-panel-head { position: static; }
+[data-rt-timetable] > [data-rt-toolbar]:not([hidden]) { position: sticky; top: 0; z-index: 6; }
+.cu-grid button.cu-slot-booked:disabled { cursor: default; opacity: 1; }
+
 :is([data-rt-toolbar], .rt-transfer-details) .cm-primary {
     background: #DBEAFE;
     border-color: #2563EB;
@@ -61,11 +66,18 @@
 .rt-room-fields { border: 0; padding: 0; margin: 0 0 8px; min-inline-size: 0; }
 .rt-room-fields { margin-top: 12px; }
 .rt-room-fields .cm-fields { margin-bottom: 0; }
-.rt-room-fields .rt-change-time-toggle {
-    display: flex; align-items: center; align-self: end; gap: 7px; min-height: 34px;
+.rt-room-fields .rt-floor-field { grid-column: 1 / -1; }
+.rt-source-table button.rt-inline-edit {
+    display: block; margin-top: 2px; padding: 0; border: 0; color: #0e6251; background: transparent;
 }
-.rt-change-time-fields { margin-top: 8px; }
-.rt-change-time-fields p { margin: 5px 0 0; font-size: 12px; }
+.rt-inline-edit:hover:not(:disabled) { text-decoration: underline; }
+.rt-inline-edit:disabled { opacity: .45; cursor: default; }
+.rt-inline-time-editor { display: grid; gap: 4px; width: max-content; max-width: 8rem; }
+.rt-inline-time-editor label { display: grid; gap: 2px; }
+.rt-inline-time-editor input[type="time"] { padding: 3px; }
+.rt-inline-time-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.rt-source-table .rt-inline-time-actions button { padding: 2px 5px; }
+.rt-room-filter-status { margin: 7px 0 0; color: #405661; font-size: 12px; }
 .rt-room-fields:disabled { opacity: .65; }
 .rt-transfer-details button.rt-submit {
     background: #0e6251;
@@ -82,7 +94,6 @@
     cursor: default;
     opacity: 1;
 }
-.rt-transfer-details [data-rt-recheck] { margin-top: 8px; }
 
 .rt-transfer-details .rt-destination-form {
     display: grid;
@@ -100,7 +111,7 @@
 .rt-transfer-details .cm-dialog-footer { padding: 16px; }
 .rt-transfer-details .cm-stacked-field { margin-top: 10px; }
 .rt-transfer-details output { display: block; }
-.rt-transfer-details [data-rt-error] { white-space: pre-line; }
+.rt-transfer-details [data-rt-error] { margin: 8px 0 0; color: #991b1b; white-space: pre-line; }
 .rt-transfer-notice {
     position: fixed;
     inset: auto 18px 18px auto;
@@ -135,15 +146,16 @@
 
 @keyframes rt-spin { to { transform: rotate(360deg); } }
 
-.rt-validation { margin-block: 12px 6px; padding: 10px; border-radius: 8px; background: #f1f5f9; white-space: pre-line; }
-.rt-validation[data-status="conflict"] { background: #fef2f2; color: #991b1b; }
-.rt-validation p { margin: 0 0 6px; }
 .rt-schedule-lines { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; }
 .rt-schedule-lines li + li { margin-top: 4px; }
-.rt-status-available { color: #166534; }
 .rt-status-conflict { color: #991b1b; }
 .rt-progress {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
     width: min(440px, calc(100% - 32px));
+    height: fit-content;
     max-height: 90dvh;
     padding: clamp(16px, 5vw, 24px);
     border: 1px solid #d6e4df;

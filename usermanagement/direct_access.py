@@ -29,8 +29,11 @@ class LocalDirectAccessMiddleware:
         from .models import UserGroups
         from workspace.booking_workflow import role
         username = employee_link.group(1) if employee_link else getattr(settings, 'LOCAL_DIRECT_ACCESS_USERNAME', '')
-        user = get_user_model().objects.filter(username=username, is_active=True,
-                                               must_change_password=False).first()
+        user = get_user_model().objects.filter(username=username, is_active=True).first()
+        if user is not None and user.must_change_password:
+            if employee_link:
+                return self.get_response(request)
+            user = None
         if (user is None or not role(user) or not UserGroups.objects.filter(
                 user=user, is_active=True, is_block=False).exists()):
             if employee_link:

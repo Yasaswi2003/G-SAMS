@@ -26,19 +26,10 @@
                 <div class="cm-fields">
                     <label>Campus <select name="destination_campus"></select></label>
                     <label>Building <select name="building"></select></label>
-                    <label>Floor <select name="floor"></select></label>
-                    <label>Classroom Type <select name="classroom_type" required></select></label>
-                    <label>Available Classroom <select name="room" required></select></label>
-                    <label class="rt-change-time-toggle"><input type="checkbox" name="change_time" aria-controls="rt-change-time-fields" aria-expanded="false"> Change Time (Optional)</label>
+                    <label class="rt-floor-field">Floor <select name="floor"></select></label>
+                    <label class="rt-floor-field">Available Classroom <select name="room" required></select></label>
                 </div>
-                <div id="rt-change-time-fields" class="rt-change-time-fields" hidden>
-                    <div class="cm-fields">
-                        <label>New Start Time <input name="new_start" type="time" step="1"></label>
-                        <label>New End Time <input name="new_end" type="time" step="1"></label>
-                    </div>
-                    <p data-rt-time-duration></p>
-                    <p class="rt-status-conflict" data-rt-time-error role="alert" hidden></p>
-                </div>
+                <p class="rt-room-filter-status" data-rt-room-filter-status role="status" hidden></p>
             </fieldset>
             <label class="cm-stacked-field" data-rt-headcount>Highest class headcount
                 <input type="number" name="student_count" min="1" max="99999" step="1">
@@ -49,8 +40,6 @@
                 </select>
             </label>
             <label class="cm-stacked-field">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>
-            <button type="button" data-rt-recheck>Check Availability</button>
-            <section class="rt-validation" aria-label="Transfer validation summary" data-rt-validation aria-live="polite"></section>
             <p data-rt-error role="alert" hidden></p>
         </div>
         <footer class="cm-dialog-footer cm-selection-actions cm-form-actions">
