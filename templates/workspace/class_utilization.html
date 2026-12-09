@@ -5,13 +5,13 @@
 <link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-31">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-14">
-<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-46">
+<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-49">
 <link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=17">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-45">
-{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=35">{% endif %}
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-67">
+{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=57">{% endif %}
 {% if not timetable_layout or timetable_layout == 'base.html' %}<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">{% endif %}
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -20,7 +20,8 @@
 {{ revision_context|json_script:'cu-revision-context' }}
 <main class="classroom-design cu-page{% if timetable_popup %} cu-popup-page{% else %} cu-ref{% endif %}">
     {% if timetable_popup %}
-    <span hidden data-popup-utilization="{{ drawer_utilization|default_if_none:'Not available' }}"{% if drawer_room_state %} data-popup-room-state="{{ drawer_room_state }}"{% endif %}></span>
+    <span hidden data-popup-room-key="{{ selected_room_key }}" data-popup-room-code="{{ maintenance_room.room_code }}"
+          data-popup-utilization="{{ drawer_utilization|default_if_none:'Not available' }}"{% if drawer_room_state %} data-popup-room-state="{{ drawer_room_state }}"{% endif %}></span>
     <form id="cuFilterForm" method="get" hidden>
         <input type="hidden" name="timetable_popup" value="1">
         {% if transfer_picker %}<input type="hidden" name="transfer" value="running">{% endif %}
@@ -30,7 +31,8 @@
         <input type="hidden" name="floor" value="{{ selected_floor }}">
         <input type="hidden" name="room" value="{{ selected_room_key }}">
         <input type="hidden" id="cuDate" name="date" value="{{ selected_date }}">
-        {% if selected_period %}<input type="hidden" name="period" value="{{ selected_period }}">{% endif %}
+        <input type="hidden" name="semester" value="{{ current_semester }}">
+        <input type="hidden" name="period" value="{{ selected_period }}">
         <input type="hidden" name="q" value="{{ search }}">
         <input type="hidden" name="include_weekends" id="cuIncludeWeekendsHidden" value="{% if include_weekends %}1{% else %}0{% endif %}">
         {% if revision_context %}<input type="hidden" name="revision" value="{{ revision_context.token }}">{% endif %}
@@ -63,7 +65,7 @@
             <input type="hidden" name="include_weekends" id="cuIncludeWeekendsHidden" value="{% if include_weekends %}1{% else %}0{% endif %}">
 
             
-            <div class="cu-filter-field"><label for="cuSemester">Academic Semester</label><input id="cuSemester" value="{{ current_semester }}" readonly aria-label="Academic semester, automatically selected from the timetable date" title="Updates automatically for the selected date: July?December ODD; January?June EVEN"></div>
+            <div class="cu-filter-field"><label for="cuSemester">Academic Semester</label><input id="cuSemester" name="semester" value="{{ current_semester }}" readonly aria-label="Academic semester, automatically selected from the timetable date" title="Updates automatically for the selected date: July?December ODD; January?June EVEN"></div>
             <div class="cu-filter-field">
                 <label for="cuCampus">Campus <span aria-hidden="true">*</span></label>
                 <select id="cuCampus" name="campus" aria-describedby="cuCampusError" required>
@@ -90,8 +92,7 @@
             <div class="cu-filter-field">
                 <label for="cuPeriod">Period</label>
                 <select id="cuPeriod" name="period">
-                    <option value="past"{% if selected_period == 'past' %} selected{% endif %}>Previous Week</option>
-                    <option value="current"{% if not selected_period or selected_period == 'current' %} selected{% endif %}>Current Week</option>
+                    <option value="current"{% if selected_period != 'next' %} selected{% endif %}>Current Week</option>
                     <option value="next"{% if selected_period == 'next' %} selected{% endif %}>Next Week</option>
                 </select>
             </div>
@@ -117,22 +118,34 @@
 {% if selected_maintenance %}<div class="cu-booking-focus" role="note"><i class="bx bx-wrench" aria-hidden="true"></i><div><strong>Selected maintenance period</strong><br>{{ selected_maintenance.date|date:'d M Y' }} &middot; {{ selected_maintenance.start|time:'H:i' }} &ndash; {{ selected_maintenance.end|time:'H:i' }} &middot; {{ selected_maintenance.maintenance.get_state_display }}<br><small>The outlined period is the selected maintenance schedule.</small></div></div>{% endif %}
     <!-- Panel for Weekly Timetable -->
     <section class="cu-panel" aria-label="Weekly timetable"{% if transfer_picker %} data-rt-timetable data-rt-room="{{ selected_room_key }}" data-rt-campus="{{ selected_campus }}" data-rt-week-start="{{ week_start|date:'Y-m-d' }}"{% endif %}{% if booking_role == 'ADMIN' and selected_room_key and not maintenance_picker and not transfer_destination_view %} data-cm-region data-cm-mode="timetable" data-campus="{{ selected_campus }}" data-building="{{ selected_building }}" data-building-label="{{ maintenance_building_label }}" data-floor="{{ selected_floor }}" data-room="{{ selected_room_key }}" data-room-label="{{ maintenance_room.room_name }}" data-date="{{ selected_date }}" data-today="{{ today_iso }}"{% endif %}>
-        <div class="cu-panel-head">
-            {% if transfer_history_view or transfer_destination_view %}
-            <p class="cu-timetable-room-meta">
-                Campus <strong>{{ maintenance_room.campus }}</strong> &middot;
-                Building <strong>{{ maintenance_room.building }}</strong> &middot;
-                Floor <strong>{{ maintenance_room.floor_code|default:"Unrecorded" }}</strong> &middot;
-                Room <strong>{{ maintenance_room.room_code }}</strong>
-            </p>
-            {% elif timetable_popup %}
-            <p class="cu-timetable-room-meta" data-timetable-room-meta hidden></p>
-            {% else %}
-            <div>
+        <div class="cu-panel-head cu-room-timetable-head">
+            <div class="cu-room-timetable-heading">
+                {% if transfer_history_view or transfer_destination_view %}
+                <h2>Room {{ maintenance_room.room_code }}</h2>
+                <p class="cu-timetable-room-meta">
+                    Campus <strong>{{ maintenance_room.campus }}</strong> &middot;
+                    Building <strong>{{ maintenance_room.building }}</strong> &middot;
+                    Floor <strong>{{ maintenance_room.floor_code|default:"Unrecorded" }}</strong> &middot;
+                    Room <strong>{{ maintenance_room.room_code }}</strong>
+                </p>
+                {% elif selected_room_key %}
+                <h2>Room {{ maintenance_room.room_code }}</h2>
+                <div class="cu-timetable-room-meta">
+                    <span>{{ maintenance_room.building }} &middot; Floor {{ maintenance_room.floor_code|default:"Unrecorded" }}</span>
+                    {% with usage=design_summary.room_usage.0 %}
+                    <span data-timetable-room-state>{% if maintenance_room.maintenance %}Under Maintenance{% elif drawer_room_state %}{{ drawer_room_state }}{% elif usage.key == selected_room_key and usage.capacity %}{% if not usage.minutes %}Available this week{% elif usage.minutes < usage.capacity %}Partially booked{% else %}Fully booked{% endif %}{% else %}Status unavailable{% endif %}</span>
+                    <span class="cu-room-capacity">Capacity {{ maintenance_room.capacity|default_if_none:"Not recorded" }}</span>
+                    {% if timetable_popup %}
+                    <span class="cu-room-utilization">Weekly utilization {% if drawer_utilization is not None %}{{ drawer_utilization|floatformat:"-1" }}%{% else %}unavailable{% endif %}</span>
+                    {% else %}
+                    <span class="cu-room-utilization">Weekly utilization {% if usage.key == selected_room_key and usage.percent is not None %}{{ usage.percent|floatformat:"-1" }}%{% else %}unavailable{% endif %}</span>
+                    {% endif %}
+                    {% endwith %}
+                </div>
+                {% else %}
                 <h2>Weekly Timetable</h2>
-                {% if maintenance_room.room_code %}<p>Room {{ maintenance_room.room_code }}</p>{% endif %}
+                {% endif %}
             </div>
-            {% endif %}
             <div class="cu-panel-actions">
                 {% if transfer_destination_view %}
                 {% elif transfer_history_view %}
@@ -154,7 +167,13 @@
         {% include 'workspace/maintenance_selection_bar.html' with transfer_selection=True transfer_timetable=True %}
         {% endif %}
         {% if timetable_popup and data_error %}<p class="cu-calendar-missing" role="alert">{{ data_error }}</p>{% endif %}
-        {% if revision_popup or transfer_picker %}<nav class="cu-week-nav" aria-label="Weekly timetable navigation"><a href="{{ previous_week_url }}">&larr; Previous Week</a><a href="{{ current_week_url }}">Current Week</a><a href="{{ next_week_url }}">Next Week &rarr;</a></nav>{% endif %}
+        {% if revision_popup or transfer_picker %}
+        <nav class="cu-week-nav" aria-label="Weekly timetable navigation">
+            <a href="{{ previous_week_url }}">&larr; Previous Week</a>
+            <a href="{{ current_week_url }}">Current Week</a>
+            <a href="{{ next_week_url }}">Next Week &rarr;</a>
+        </nav>
+        {% endif %}
         {% if transfer_destination_weeks|length > 1 %}
         <nav class="cu-week-nav cu-transfer-week-nav" aria-label="Affected transfer weeks">
             {% for week in transfer_destination_weeks %}<a href="{{ week.url }}"{% if week.selected %} aria-current="date"{% endif %}>Week of {{ week.date|date:"d M Y" }}</a>{% endfor %}
@@ -174,11 +193,17 @@
                     {% if include_weekends %}
                     <i class="bx bx-check-circle text-success"></i> Weekends Included (Monâ€“Sun)
                     {% else %}
-                    <i class="bx bx-calendar text-muted"></i> Mon to Fri (Default)
+                    <i class="bx bx-calendar text-muted"></i> Monday to Friday (Default)
                     {% endif %}
                 </span>
             </div>
-            <div class="cu-hours-control"><label for="cuSchedulePeriod">Schedule Period</label><select name="include_after_hours" id="cuSchedulePeriod" form="cuFilterForm"><option value="0" {% if not include_after_hours %}selected{% endif %}>Working hours (08:00 - 16:00)</option><option value="1" {% if include_after_hours %}selected{% endif %}>Extended hours (08:00 - 22:00)</option></select></div>
+            <div class="cu-hours-control">
+                <label for="cuSchedulePeriod">Working hours</label>
+                <select name="include_after_hours" id="cuSchedulePeriod" form="cuFilterForm">
+                    <option value="0" {% if not include_after_hours %}selected{% endif %}>Working hours (08:00 - 16:00)</option>
+                    <option value="1" {% if include_after_hours %}selected{% endif %}>Extended hours (08:00 - 22:00)</option>
+                </select>
+            </div>
         </div>
         {% endif %}
 
@@ -200,13 +225,11 @@
         
         {% include 'workspace/weekly_timetable_grid.html' %}
 
-        <div class="cu-grid-legend" aria-label="Schedule legend">
-            <span class="cu-legend-item"><span class="cu-legend-dot cu-legend-dot-avail" aria-hidden="true"></span><span>Available{% if not transfer_history_view %} &mdash; Click to Book{% endif %}</span></span>
-            <span class="cu-legend-item"><span class="cu-legend-dot cu-legend-dot-pending" aria-hidden="true"></span><span>On Hold (Pending HOD Approval)</span></span>
+        <div class="cu-grid-legend" role="group" aria-label="Schedule legend" tabindex="0">
+            <span class="cu-legend-item"><span class="cu-legend-available-plus" aria-hidden="true">+</span><span>Available</span></span>
             <span class="cu-legend-item"><span class="cu-legend-dot cu-legend-dot-booked" aria-hidden="true"></span><span>Booked or scheduled</span></span>
             <span class="cu-legend-item"><span class="cu-transfer-legend" aria-hidden="true"></span><span>Transferred Class</span></span>
             <span class="cu-legend-item"><span class="cu-legend-dot" style="background:#cd5265" aria-hidden="true"></span><span>Rejected</span></span>
-            <span class="cu-legend-item"><i class="bx bx-time" style="font-size:12px;color:#8aada8" aria-hidden="true"></i><span>Vacant &mdash; Time elapsed</span></span>
             <span class="cu-legend-item"><span class="cu-legend-dot" style="background:#E4DCF5" aria-hidden="true"></span><span>Public Holiday</span></span>
             <span class="cu-legend-item"><span class="cu-legend-dot cu-room-dot-maintenance" aria-hidden="true"></span>Under Maintenance</span>
         </div>
@@ -249,7 +272,7 @@
 {{ booking_room_catalog_json|json_script:"cuBookingRoomCatalog" }}
 {% if not maintenance_picker and not revision_popup and not transfer_history_view %}{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}
     {% include 'workspace/running_transfer_selection.html' %}
-    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=43"></script>
+    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=62"></script>
 {% endif %}{% endif %}
 
 <script src="{% static 'js/classroom_booking.js' %}?v=revision-14"></script>
@@ -276,7 +299,6 @@
     const filterForm = document.getElementById('cuFilterForm');
     const reloadSchedule = () => BookingLoading.navigate(() => location.reload());
     const categoryReport = document.getElementById('cuCategoryReport');
-    document.querySelector('[data-category-report-open]')?.addEventListener('click', () => categoryReport.showModal());
     document.querySelectorAll('.cu-metric-report-open').forEach(button => {
         const report = document.getElementById(button.getAttribute('aria-controls'));
         button.addEventListener('click', () => report.showModal());
@@ -392,18 +414,23 @@
         let classroomLink, timetableRoomKey, stopLoading;
         let transferChanged = false;
         window.addEventListener('room-transfer:saved', () => { transferChanged = true; });
-        frame.addEventListener('load', () => {
-            const roomMeta = frame.contentDocument?.querySelector('[data-timetable-room-meta]');
-            if (!roomMeta || !classroomLink) return;
+        function updateRoomHeader() {
+            const metric = frame.contentDocument?.querySelector('[data-popup-room-key]')?.dataset;
+            if (!metric || !classroomLink) return;
+            frame.contentDocument.querySelector('.cu-popup-page')?.classList.add('cu-embedded-timetable');
             const room = classroomLink.dataset;
-            const metric = frame.contentDocument.querySelector('[data-popup-utilization]');
-            const utilization = metric?.dataset.popupUtilization || room.roomUtilization;
-            const usage = utilization === 'Not available' ? utilization : `${utilization}%`;
-            const state = /maintenance|holiday/i.test(room.roomState) ? room.roomState
-                : metric?.dataset.popupRoomState || room.roomState;
-            roomMeta.textContent = `${room.roomLocation} | ${state} | Capacity ${room.roomCapacity} | Weekly utilization ${usage}`;
-            roomMeta.hidden = false;
-        });
+            if (metric.popupRoomKey !== timetableRoomKey) {
+                const label = `Room ${metric.popupRoomCode}`;
+                frame.title = `Weekly Timetable · ${label}`;
+                timetableModal.querySelector('[data-drawer-room]').textContent = label;
+            } else {
+                const state = frame.contentDocument.querySelector('[data-timetable-room-state]');
+                if (state && (state.textContent === 'Status unavailable' || /maintenance|holiday/i.test(room.roomState))) {
+                    state.textContent = room.roomState;
+                }
+            }
+        }
+        frame.addEventListener('load', updateRoomHeader);
         timetableModal.querySelector('button').addEventListener('click', () => timetableModal.close());
         timetableModal.addEventListener('close', () => {
             stopLoading?.();

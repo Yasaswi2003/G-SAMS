@@ -7,8 +7,8 @@
                             <span style="font-size:9px;letter-spacing:.06em;">TIME</span>
                         </th>
                         {% for header in day_headers %}
-                        <th scope="col" class="{% if header.is_holiday %}cu-official-holiday{% endif %}{% if header.is_today %} cu-day-today{% endif %}"{% if header.is_today %} aria-current="date"{% endif %}>
-                            <div class="cu-day-pill" data-calendar-date="{{ header.iso_date }}">{{ header.day }}</div>
+                        <th scope="col" class="{% if header.is_holiday %}cu-official-holiday{% endif %}{% if header.iso_date == today_iso %} cu-day-today{% endif %}"{% if header.iso_date == today_iso %} aria-current="date"{% endif %}>
+                            <div class="cu-day-pill" data-calendar-date="{{ header.iso_date }}">{{ header.day }}{% if header.iso_date == today_iso %} &middot; Today{% endif %}</div>
                             {% if header.iso_date in maintenance_selection_days %}
                             <label class="cm-day-control" hidden><input type="checkbox" data-cm-day="{{ header.iso_date }}" aria-label="Select all eligible slots on {{ header.day }} {{ header.date }}"> Select all</label>
                             {% endif %}
@@ -31,7 +31,8 @@
                             </div>
                         </th>
                         {% for cell in row.cells %}
-                        <td data-day="{{ cell.day }}"{% if cell.maintenance_focus_start %} id="maintenance-focus"{% elif cell.transfer_focus_start %} id="transfer-focus"{% endif %}{% if booking_role == 'ADMIN' and selected_room_key and not maintenance_picker %} data-cm-date="{{ cell.booking_date }}"{% endif %} class="{% if cell.highlighted or cell.maintenance_focused %}cu-selected-booking-period{% endif %} {% if cell.is_holiday %}cu-official-holiday{% endif %}{% if cell.has_maintenance %} cm-maintenance-cell{% endif %}" style="position:relative;">
+                        {% if not cell.covered_by_class %}
+                        <td data-day="{{ cell.day }}"{% if cell.rowspan %} rowspan="{{ cell.rowspan }}"{% endif %}{% if cell.maintenance_focus_start %} id="maintenance-focus"{% elif cell.transfer_focus_start %} id="transfer-focus"{% endif %}{% if booking_role == 'ADMIN' and selected_room_key and not maintenance_picker %} data-cm-date="{{ cell.booking_date }}"{% endif %} class="{% if cell.highlighted or cell.maintenance_focused %}cu-selected-booking-period{% endif %} {% if cell.is_holiday %}cu-official-holiday{% endif %}{% if cell.has_maintenance %} cm-maintenance-cell{% endif %}" style="position:relative;">
                             {% if cell.holiday_message %}<div class="cu-holiday-message" role="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4m8-4v4M3 10h18M3 3l18 18M21 15V6a2 2 0 0 0-2-2H9M5 4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2"/></svg><span>Public Holiday &ndash; No classroom bookings available</span></div>{% endif %}
                             <div class="cu-cell-inner">
                             {% if cell.maintenance_available %}
@@ -55,7 +56,7 @@
                             {% else %}
                             {% if class.transfer_selection_key %}<div class="rt-pickable-slot">{% include 'workspace/transfer_timetable_checkbox.html' with entry=class subject=class.subject_name %}{% endif %}
                             {% if class.transfer_id %}<div class="cu-transferred-slot">{% endif %}
-                            <button type="button" class="cu-slot-booked cu-category-slot cu-category-{{ maintenance_room.category_key }}{% if class.elapsed and not class.transfer_focused %} cu-slot-passed{% endif %}{% if class.transfer_focused %} cu-transfer-focused{% endif %}"
+                            <button type="button" class="cu-slot-booked cu-category-slot cu-category-classroom{% if class.elapsed and not class.transfer_focused %} cu-slot-passed{% endif %}{% if class.transfer_focused %} cu-transfer-focused{% endif %}{% if class.in_session and not class.transferred %} cu-slot-in-session{% endif %}"
                                 {% if transfer_destination_view %}disabled{% elif class.transfer_id %}data-transfer-details="{% url 'room_transfer_details' 'occurrence' class.transfer_id %}"{% endif %}
                                 data-kind="class"
                                 data-title="{{ class.subject_name }}"
@@ -69,13 +70,20 @@
                                 data-building="{{ class.building }}"
                                 data-day="{{ cell.day }}"
                                 data-date="{{ cell.booking_date }}"
-                                data-time="{{ class.start_time }}â€“{{ class.end_time }}"
+                                data-time="{{ class.start_time }}&ndash;{{ class.end_time }}"
                                 data-status="{% if class.transferred %}Transferred{% else %}Scheduled Class{% endif %}"
                                 title="{{ class.subject_code }} - {{ class.instructor_name }}{% if not transfer_destination_view %}. Click for full details.{% endif %}"
                                 aria-label="{% if not transfer_destination_view %}View details: {% endif %}{{ class.subject_code }}, {{ class.instructor_name }}">
                                 <span class="cu-slot-dot"></span>
-                                <span class="cu-slot-content"><span class="cu-slot-code">{{ class.subject_code|default:'Class' }}</span><span class="cu-slot-faculty">{{ class.instructor_name|default:'Faculty not provided' }}</span>{% if class.transferred %}<span class="cu-transfer-indicator">Transferred{% if class.transfer_id and class.room_key != selected_room_key %} &middot; Room {{ class.room_code }}{% endif %}</span>{% endif %}</span>
-                                {% if not transfer_destination_view %}<i class="bx bx-info-circle cu-slot-view-hint"></i>{% endif %}
+                                <span class="cu-slot-content">
+                                    <span class="cu-slot-code">{{ class.subject_code|default:'Class' }}</span>
+                                    {% if not class.transferred %}
+                                    {% if class.in_session %}<span class="cu-slot-duration">Now</span>{% endif %}
+                                    {% if cell.rowspan %}<span class="cu-slot-hours">{{ class.start_time }} &ndash; {{ class.end_time }}</span>{% endif %}
+                                    {% endif %}
+                                    <span class="cu-slot-faculty">{% if not class.transferred and class.faculty_initials %}<span class="cu-faculty-initials" aria-hidden="true">{{ class.faculty_initials }}</span>{% endif %}<span>{{ class.instructor_name|default:'Faculty not provided' }}</span></span>
+                                    {% if class.transferred %}<span class="cu-transfer-indicator">Transferred{% if class.transfer_id and class.room_key != selected_room_key %} &middot; Room {{ class.room_code }}{% endif %}</span>{% endif %}
+                                </span>
                             </button>
                             {% if class.transfer_id %}</div>{% endif %}
                             {% if class.transfer_selection_key %}</div>{% endif %}
@@ -111,7 +119,7 @@
                                 data-details="{{ booking.details }}"
                                 data-day="{{ booking.weekday }}"
                                 data-date="{{ booking.booking_date }}"
-                                data-time="{{ booking.start_time }}â€“{{ booking.end_time }}"
+                                data-time="{{ booking.start_time }}&ndash;{{ booking.end_time }}"
                                 data-duration="{{ booking.duration_hours }} hour{{ booking.duration_hours|pluralize }}"
                                 data-campus="{{ booking.campus }}"
                                 data-building="{{ booking.building }}"
@@ -126,7 +134,6 @@
                                 aria-label="{% if not transfer_destination_view %}View details: {% endif %}{{ booking.subject_code }}, {{ booking.teacher_name }}, {{ booking.status_label }}">
                                 <span class="cu-slot-dot"></span>
                                 <span class="cu-slot-content"><span class="cu-slot-code">{{ booking.subject_code|default:'Classroom booking' }}</span><span class="cu-slot-faculty">{{ booking.teacher_name|default:'Faculty not provided' }}</span>{% if booking.transfer_group %}<span class="cu-transfer-indicator">Transferred{% if booking.room_key != selected_room_key %} &middot; Room {{ booking.room_code }}{% endif %}</span>{% else %}<span class="cu-slot-state">{% if booking.status == 'pending' %}Pending ? On hold{% elif booking.status == 'changes_requested' %}Changes Requested{% else %}{{ booking.status_label }}{% endif %}</span>{% endif %}</span>
-                                {% if not transfer_destination_view %}<i class="bx bx-info-circle cu-slot-view-hint"></i>{% endif %}
                             </button>
                             {% if booking.transfer_group %}</div>{% endif %}
                             {% if booking.transfer_selection_key %}</div>{% endif %}
@@ -136,7 +143,7 @@
                             {% if not transfer_mode and not cell.transfer_out %}
                             {% if cell.elapsed %}
                                 {% if not cell.events and not cell.bookings and not cell.is_holiday and not cell.has_maintenance %}
-                                <span class="cu-no-availability">Vacant</span>
+                                <span class="cu-no-availability cu-slot-vacant">Vacant</span>
                                 {% endif %}
                             {% elif cell.free_rooms %}
                                 {% if can_book and cell.booking_hours_visible %}
@@ -160,6 +167,7 @@
                             {% endif %}
                             </div>{# /cu-cell-inner #}
                         </td>
+                        {% endif %}
                         {% endfor %}
                     </tr>
                     {% endfor %}

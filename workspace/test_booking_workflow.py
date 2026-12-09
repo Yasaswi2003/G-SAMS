@@ -1192,6 +1192,56 @@ class BookingWorkflowTests(TestCase):
         self.assertContains(response,'cu-live-dot')
         self.assertContains(response,'classroom_weekly.css')
 
+    def test_period_dropdown_offers_current_and_next_week_and_keeps_numbered_links(self):
+        self.login('ADMIN')
+        url = reverse('class_utilization')
+        odd = '2026-2027#ODD'
+        even = '2026-2027#EVEN'
+        params = {'campus': 'VSP', 'building': 'VSP|ICT', 'room': self.payload['room_key']}
+        fixed_now = datetime(2026, 12, 8, 12)
+        Booking.objects.create(
+            booked_by=self.users['ADMIN'], campus_code='VSP', building_name='ICT Block',
+            room_code='101', room_key=params['room'], semester_flag=even,
+            booking_date=date(2026, 12, 7), from_time=time(10), to_time=time(12),
+            status='confirmed', title='Numbered week booking',
+        )
+        with patch('workspace.class_utilization.timezone', wraps=timezone) as view_timezone, \
+                patch('workspace.class_utilization._load_semester_choices', return_value=[odd, even]):
+            view_timezone.now.return_value = fixed_now
+            current = self.client.get(url, params)
+            next_week = self.client.get(url, {**params, 'period': 'next'})
+            last_odd = self.client.get(url, {**params, 'semester': odd, 'period': 'week-19'})
+            first = self.client.get(url, {**params, 'semester': even, 'period': 'week-1'})
+            second = self.client.get(url, {**params, 'semester': even, 'period': 'week-2'})
+            last = self.client.get(url, {**params, 'semester': even, 'period': 'week-20'})
+            popup = self.client.get(url, {
+                **params, 'semester': even, 'period': 'week-2', 'date': '2026-12-07',
+                'timetable_popup': '1',
+            })
+            self.assertEqual(self.client.get(url, {
+                **params, 'semester': even, 'period': 'week-21',
+            }).context['selected_period'], 'current')
+
+        self.assertEqual(current.context['selected_period'], 'current')
+        self.assertEqual(next_week.context['selected_period'], 'next')
+        self.assertEqual(next_week.context['week_start'], date(2026, 12, 14))
+        self.assertEqual(next_week.context['selected_room_key'], params['room'])
+        self.assertContains(next_week, '<option value="next" selected>Next Week</option>', html=True)
+        self.assertEqual(last_odd.context['week_start'], date(2026, 11, 2))
+        options = first.content.decode().split('<select id="cuPeriod" name="period">', 1)[1].split('</select>', 1)[0]
+        self.assertEqual(re.findall(r'<option[^>]*>([^<]+)</option>', options),
+                         ['Current Week', 'Next Week'])
+        self.assertEqual(first.context['week_start'], date(2026, 11, 30))
+        self.assertEqual(first.context['selected_semester'], even)
+        self.assertEqual(first.context['selected_period'], 'week-1')
+        self.assertEqual(second.context['week_start'], date(2026, 12, 7))
+        self.assertEqual(last.context['week_start'], date(2027, 4, 12))
+        self.assertEqual(popup.context['selected_semester'], even)
+        self.assertNotContains(first, 'Numbered week booking')
+        self.assertContains(second, 'Numbered week booking')
+        self.assertEqual(first.context['design_summary']['room_usage'][0]['minutes'], 0)
+        self.assertEqual(second.context['design_summary']['room_usage'][0]['minutes'], 120)
+
     def test_official_closure_blocks_booking_and_is_highlighted(self):
         from .holidays import validate_calendar
         calendar=validate_calendar({'years':{str(self.day.year):{'source':'Test fixture only',
@@ -1294,7 +1344,7 @@ class BookingWorkflowTests(TestCase):
                     self.assertContains(response, 'Capacity: Not recorded')
                     self.assertContains(response, 'aria-label="Filter classrooms by room type"')
                     self.assertNotContains(response, 'aria-label="Classroom status legend"')
-                    self.assertContains(response, 'class="cu-category-info" data-category-report-open', count=1)
+                    self.assertContains(response, 'class="cu-metric-report-open" aria-haspopup="dialog" aria-controls="cuCategoryReport"', count=1)
                     self.assertContains(response, '<dialog id="cuCategoryReport"', count=1)
                     self.assertContains(response, 'id="cuCategoryReportTitle"')
 
@@ -1326,12 +1376,19 @@ class BookingWorkflowTests(TestCase):
                           categories['lab']['hours_available'], categories['lab']['percent']), (0, 0.0, 0.0, None))
         self.assertContains(response, 'data-room-utilization="8"')
         self.assertContains(popup, 'data-popup-utilization="8"')
+        self.assertContains(popup, '<h2>Room 101</h2>', html=True)
+        self.assertContains(popup, 'Weekly utilization 8%')
+        self.assertNotContains(popup, 'id="cuRoomPeriod"')
+        self.assertContains(popup, 'id="cuSchedulePeriod"')
+        self.assertContains(popup, '<span class="cu-legend-available-plus" aria-hidden="true">+</span>', html=True)
+        self.assertNotContains(popup, '<span>Completed</span>', html=True)
         self.assertNotIn('staff', categories)
         self.assertNotContains(response, 'cu-room-tile cu-category-unknown')
         heading = response.content.decode().split('<div class="cu-classroom-selection-head"', 1)[1].split('</div>\n</div>', 1)[0]
         self.assertIn('data-cm-start', heading)
-        self.assertNotIn('data-category-report-open', heading)
-        self.assertContains(response, '<p>Avg Utilization</p><button type="button" class="cu-category-info" data-category-report-open', count=1)
+        self.assertNotIn('aria-controls="cuCategoryReport"', heading)
+        self.assertContains(response, 'class="cu-metric-report-open" aria-haspopup="dialog" aria-controls="cuCategoryReport"', count=1)
+        self.assertNotContains(response, 'class="cu-category-info"')
 
     def test_classroom_card_statuses_are_time_dependent_and_maintenance_blocks_booking(self):
         from .classroom_selection import selection_context
@@ -2272,10 +2329,11 @@ class BookingWorkflowTests(TestCase):
         html=response.content.decode()
         self.assertNotRegex(html, r'data-date="2026-11-19"\s+data-start="(?:08|09|10|11):00"')
         self.assertRegex(html, r'data-date="2026-11-19"\s+data-start="12:00"')
+        self.assertRegex(html, r'<th scope="col" class=" cu-day-today" aria-current="date">\s*<div[^>]*>Thursday &middot; Today</div>')
         thursday_cells = re.findall(r'<td data-day="Thursday"[^>]*>(.*?)</td>', html, re.S)
         self.assertGreaterEqual(len(thursday_cells), 5)
         for cell in thursday_cells[:4]:
-            self.assertIn('<span class="cu-no-availability">Vacant</span>', cell)
+            self.assertIn('<span class="cu-no-availability cu-slot-vacant">Vacant</span>', cell)
 
     def test_common_holidays_database_records_and_scope(self):
         from .models import PublicHoliday

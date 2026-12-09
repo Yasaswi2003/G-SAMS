@@ -167,19 +167,105 @@
 }
 
 .cm-manage .cu-transfer-history-header { position: static; background: transparent; }
-.cu-transfer-history-entry > .cm-table-wrap > .cm-table { min-width: 480px; table-layout: fixed; }
-.cu-transfer-history-entry > .cm-table-wrap > .cm-table th { white-space: normal; }
-.cu-transfer-history-entry > .cm-table-wrap > .cm-table :is(th, td) { overflow-wrap: anywhere; }
-.cu-transfer-history-entry > .cm-table-wrap > .cm-table th:last-child { width: 110px; }
-.cm-manage .cu-transfer-history-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.cm-manage .cu-transfer-history-actions :is(a, button) {
-    box-sizing: border-box; display: flex; align-items: center; justify-content: center;
-    width: 100%; min-height: 30px; margin: 0; padding: 5px 8px;
-    border: 1px solid #0E6251; border-radius: 6px; font-size: 12px;
-    font-weight: 600; line-height: 1.2; text-align: center; white-space: nowrap;
+.cm-manage .cu-transfer-history-entry {
+    margin-block: 10px;
+    padding: 0;
+    background: var(--card, Canvas);
+    color: var(--foreground, var(--design-ink));
+    border-color: var(--border, var(--design-line));
 }
-.cm-manage .cu-transfer-history-actions .cu-transfer-history-view { background: #0E6251; color: #fff; }
-.cm-manage .cu-transfer-history-actions button { background: #fff; color: #0E6251; }
+.cu-transfer-history-entry > summary {
+    position: relative;
+    display: block;
+    padding: 14px 44px 14px 16px;
+    cursor: pointer;
+    list-style: none;
+}
+.cu-transfer-history-entry > summary::-webkit-details-marker { display: none; }
+.cu-transfer-history-entry > summary::after {
+    content: "";
+    position: absolute;
+    top: 20px;
+    right: 19px;
+    width: 8px;
+    height: 8px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+.cu-transfer-history-entry[open] > summary::after { transform: rotate(225deg); }
+.cu-history-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.cu-history-heading > strong, .cu-history-room > strong { font-size: 16px; font-weight: 650; }
+.cu-history-heading > strong { overflow-wrap: anywhere; }
+.cu-history-pill {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--secondary, color-mix(in srgb, currentColor 8%, transparent));
+    font-size: 11px;
+    font-weight: var(--font-weight-label);
+}
+.cu-history-pill:is([data-status="active"], [data-status="partly-active"]),
+.cu-history-time > strong { color: var(--primary, var(--design-teal)); }
+.cu-history-meta { display: block; margin-top: 6px; color: var(--muted-foreground, var(--design-muted)); font-size: 12px; }
+.cu-history-room small,
+.cu-history-periods small,
+.cu-history-time del { color: var(--muted-foreground, var(--design-muted)); font-size: 10px; line-height: 1.5; }
+.cu-history-body { padding: 0 16px 16px; }
+.cu-history-route { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.cu-history-room {
+    display: grid;
+    gap: 3px;
+    padding: 12px;
+    border: 1px solid var(--border, var(--design-line));
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+.cu-history-room > span { text-transform: uppercase; font-size: 10px; font-weight: var(--font-weight-heading); letter-spacing: .035em; }
+.cu-history-periods {
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--border, var(--design-line));
+    border-radius: 8px;
+}
+.cu-history-periods > li {
+    display: grid;
+    grid-template-columns: 9rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 10px;
+}
+.cu-history-periods > li + li { border-top: 1px solid var(--border, var(--design-line)); }
+.cu-history-periods > .cu-history-withdrawn { opacity: .55; }
+.cu-history-withdrawn:focus-within { opacity: 1; }
+.cu-history-time, .cu-history-class { display: grid; min-width: 0; gap: 2px; }
+.cu-history-time { font-variant-numeric: tabular-nums; }
+.cu-history-time, .cu-history-class { font-size: 11px; line-height: 1.55; }
+.cu-history-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cu-history-subject code { margin-inline-end: .28em; color: inherit; font-size: inherit; }
+.cu-history-class small { overflow-wrap: anywhere; }
+.cu-history-actions, .cu-history-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cu-history-footer { justify-content: flex-end; margin-top: 12px; }
+.cu-transfer-history-entry :is(.cu-history-actions a, .cu-history-actions button, .cu-history-footer button) {
+    padding: 5px 9px;
+    border: 1px solid var(--border, var(--design-line));
+    border-radius: 6px;
+    background: transparent;
+    color: var(--primary, var(--design-teal));
+    font: inherit;
+    font-size: var(--font-size-button);
+    font-weight: var(--font-weight-button);
+    line-height: var(--line-height-control);
+    text-decoration: none;
+    cursor: pointer;
+}
+.cu-transfer-history-entry :is(.cu-history-actions button, .cu-history-footer button) {
+    color: var(--destructive, var(--foreground, var(--design-ink)));
+}
+@media (max-width: 540px) {
+    .cu-history-periods > li { grid-template-columns: 6rem minmax(0, 1fr); }
+    .cu-history-actions { grid-column: 2; }
+}
 
 @media (max-width: 480px) {
     .cu-transfer-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

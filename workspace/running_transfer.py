@@ -562,12 +562,32 @@ def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination
             raise ValueError(f'Choose a supported upcoming date and time for the destination period ({day:%d %b %Y}).')
         assigned[key] = (day, start, end)
     originals = {key: (day, start, end) for key, (day, _, start, end, _) in zip(keys, chosen)}
-    ordered = sorted(assigned.values())
+    rows = {key: row for key, (_, row, _, _, _) in zip(keys, chosen)}
     overlap = ''
-    for first, second in zip(ordered, ordered[1:]):
-        if period_rooms is None and first[0] == second[0] and first[2] > second[1]:
-            overlap = f'{second[0]:%d %b %Y}, {second[1]:%H:%M}: selected periods overlap in the destination classroom.'
-            if params.get('keep_schedule') is not True or review_issues is None or edits:
+    if period_rooms is None:
+        room_slots = {}
+        for key, (_, row, _, _, booking) in zip(keys, chosen):
+            slot = key
+            # Keep co-located timetable sections together when their schedule is unchanged.
+            if booking is None and assigned[key] == originals[key] and row['subject_code'] not in ('', 'N/A'):
+                slot = (assigned[key], row['room_key'], row['subject_code'], row['subject_name'])
+            room_slots.setdefault(slot, key)
+        ordered = sorted(room_slots.values(), key=assigned.__getitem__)
+        for first_key, second_key in zip(ordered, ordered[1:]):
+            first, second = assigned[first_key], assigned[second_key]
+            if first[0] != second[0] or first[2] <= second[1]:
+                continue
+            periods = []
+            for key in (first_key, second_key):
+                row = rows[key]
+                _, start, end = assigned[key]
+                source = location_label(catalog[1][row['room_key']])
+                periods.append(f'{row["subject_code"]} {row["subject_name"]} with {row["instructor_name"]} '
+                               f'from {source} ({start:%H:%M}–{end:%H:%M})')
+            overlap = (f'{second[0]:%d %b %Y}, {second[1]:%H:%M}: selected periods overlap in the destination classroom.\n'
+                       f'{periods[0]} overlaps {periods[1]}.\n'
+                       'Change a period’s time or deselect it and transfer it separately.')
+            if params.get('keep_schedule') is not True or review_issues is None:
                 raise ValueError(overlap)
             break
 
@@ -590,7 +610,9 @@ def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination
         overlapping = [item for item in schedule if not item.get('room_transfer_hold')
                        and time.fromisoformat(item['exact_start']) < end and time.fromisoformat(item['exact_end']) > start]
         faculty = cu._normalise(row['instructor_id'])
-        cohort = cohort_identity(row) if assigned[key] != originals[key] else None
+        cohort = None
+        if params.get('keep_schedule') is not True and assigned[key] != originals[key]:
+            cohort = cohort_identity(row)
         prefix = f'{day:%a, %d %b %Y}, {start:%H:%M}–{end:%H:%M}'
         if faculty in ('', 'NOT PROVIDED') and (
             params.get('explicit_destination') is True or params.get('keep_schedule') is True or destination_key

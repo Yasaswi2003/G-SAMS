@@ -2,7 +2,10 @@
 {% if transfer_selection %}
 <div class="cm-selection-bar" data-rt-toolbar hidden>
     {% if transfer_timetable %}
-    <label>Faculty <input type="search" class="cu-classroom-search" data-rt-faculty placeholder="Name or employee ID"></label>
+    <span class="rt-faculty-field">
+        <i class="bx bx-search" aria-hidden="true"></i>
+        <input type="search" class="cu-classroom-search" data-rt-faculty placeholder="Search faculty or Emp ID" aria-label="Search faculty or employee ID">
+    </span>
     <label><input type="checkbox" data-rt-filter disabled> Show matches only</label>
     <label data-rt-all-label hidden><input type="checkbox" data-rt-all> <span data-rt-all-text>Select all this week</span></label>
     <button type="button" data-rt-range-toggle aria-expanded="false" aria-controls="rt-range-controls">Custom Date Range</button>

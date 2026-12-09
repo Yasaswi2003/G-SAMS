@@ -250,7 +250,10 @@ class ClassroomTransferTests(TransactionTestCase):
         with patch('workspace.room_transfer_history.local_now', return_value=now):
             page = self.client.get(history)
             self.assertContains(page, '<strong>3 periods</strong>', count=1)
-            self.assertContains(page, 'data-withdraw-transfer=', count=3)
+            self.assertContains(page, 'data-withdraw-transfer=', count=4)
+            self.assertContains(page, 'Withdraw all 3 periods')
+            self.assertContains(page, 'data-status="active"')
+            self.assertNotContains(page, '<del>')
             self.assertContains(page, 'transfer_preview=', count=3)
             filtered_history = self.client.get(history, {'q': 'Networks', 'page': 1})
             entry = filtered_history.context['records'][0]
@@ -302,6 +305,7 @@ class ClassroomTransferTests(TransactionTestCase):
             withdrawn = self.client.get(history)
             self.assertContains(withdrawn, '<strong>3 periods</strong>', count=1)
             self.assertContains(withdrawn, 'Restored to original room', count=3)
+            self.assertContains(withdrawn, 'data-status="withdrawn"')
             self.assertNotContains(withdrawn, 'data-withdraw-transfer=')
         booking.refresh_from_db()
         group.refresh_from_db()
@@ -412,7 +416,10 @@ class ClassroomTransferTests(TransactionTestCase):
             response = self.client.post(withdraw)
             self.assertEqual(response.status_code, 200, response.content)
             self.assertEqual(self.client.post(withdraw).status_code, 400)
-            self.assertContains(self.client.get(reverse('room_transfer_history')), '3 active')
+            history = self.client.get(reverse('room_transfer_history'))
+            self.assertContains(history, '3 active')
+            self.assertContains(history, 'data-status="partly-active"')
+            self.assertContains(history, 'Withdraw all 3 periods')
         transfer.refresh_from_db()
         self.assertEqual(transfer.withdrawn_by, self.doi)
         self.assertEqual(group.occurrences.count(), 4)
@@ -736,6 +743,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertEqual(len(view.context['transfer_destination_weeks']), 2)
         history = self.client.get(reverse('room_transfer_history'))
         self.assertContains(history, '15 Feb 2031')
+        self.assertContains(history, '<del>10:00–11:00</del>')
         self.assertContains(history, '15:00–16:00')
         with patch('workspace.room_transfer_history.local_now', return_value=now):
             response = self.client.post(reverse('withdraw_room_transfer', args=('occurrence', first.pk)))
@@ -821,6 +829,21 @@ class ClassroomTransferTests(TransactionTestCase):
             'destination_room_key', 'destination_date', 'destination_start', 'destination_end',
         )), [(destination, first, time(13), time(14)), (destination, second, time(11), time(12))])
 
+    def test_timetable_spans_an_uninterrupted_class_and_marks_it_in_session(self):
+        self.client.force_login(self.admin)
+        TimeTableMaster.objects.using('GITAM').filter(pk=3).delete()
+        TimeTableMaster.objects.using('GITAM').filter(pk=1).update(to_time=time(12))
+        with patch('workspace.class_utilization.timezone', wraps=cu.timezone) as timetable_clock:
+            timetable_clock.now.return_value = datetime.combine(self.day, time(10, 30))
+            response = self.client.get(reverse('class_utilization'), {
+                'room': 'VSP|ICT|101', 'date': self.day.isoformat(), 'timetable_popup': '1',
+            })
+        self.assertContains(response, 'data-day="Monday" rowspan="2"')
+        self.assertContains(response, 'data-subject-code="CS101"', count=1)
+        self.assertContains(response, 'cu-slot-in-session')
+        self.assertContains(response, '<span class="cu-slot-duration">Now</span>', html=True)
+        self.assertContains(response, '>BOOK<')
+
     def test_room_only_transfer_keeps_original_slots_for_all_source_selection_shapes(self):
         self.client.force_login(self.admin)
         source, destination = 'VSP|ICT|101', 'VSP|LIB|201'
@@ -832,11 +855,31 @@ class ClassroomTransferTests(TransactionTestCase):
                 room_number='101', building_name='ICT', empid=self.faculty.emp_id, empname='Faculty Example',
                 subject_name='Networks', subject_code='CS101', subject_type='T', sem_flag=self.term, status_flag='A',
             )
+        for pk, hour in ((11, 14), (12, 15)):
+            TimeTableMaster.objects.using('GITAM').create(
+                pk=pk, campus_code='VSP', weekday='Monday', from_time=time(hour), to_time=time(hour + 1),
+                room_number='201', building_name='LIB', empid=f'OTHER{pk}', empname=f'Faculty {pk}',
+                subject_name='Existing class', subject_code=f'EX{pk}', sem_flag=self.term, status_flag='A',
+            )
         endpoint = reverse('running_classroom_transfer') + '?selection=1'
 
         def submit(action, **details):
             return self.client.post(endpoint, {'action': action, 'flow': 'timetable', **details},
                                     content_type='application/json')
+
+        def room_timetable(room, day):
+            return self.client.get(reverse('class_utilization'), {
+                'room': room, 'date': day.isoformat(), 'timetable_popup': '1',
+            })
+
+        def existing_cards(response):
+            return re.findall(r'<button\b[^>]*\bdata-subject-code="EX1[12]"[^>]*>', response.content.decode())
+
+        clock = datetime.combine(self.day, time(8))
+        with patch('workspace.class_utilization.timezone', wraps=cu.timezone) as timetable_clock:
+            timetable_clock.now.return_value = clock
+            original_cards = existing_cards(room_timetable(destination, self.day))
+        self.assertEqual(len(original_cards), 2)
 
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(8))):
             available = submit('range_periods', from_room=source, start_date=self.day.isoformat(),
@@ -900,8 +943,48 @@ class ClassroomTransferTests(TransactionTestCase):
                     self.assertEqual(saved.status_code, 200, saved.content)
                     self.assertEqual(ClassroomTransfer.objects.active().count(), len(picked))
                     self.assertFalse(ClassroomTransfer.objects.active().filter(destination_date__isnull=False).exists())
+                    if label in ('single period', 'multiple periods'):
+                        with patch('workspace.class_utilization.timezone', wraps=cu.timezone) as timetable_clock:
+                            timetable_clock.now.return_value = clock
+                            for _ in range(2):
+                                moved = room_timetable(destination, self.day)
+                                self.assertEqual(existing_cards(moved), original_cards)
+                                self.assertContains(moved, 'class="cu-transferred-slot"', count=len(picked))
+                                self.assertContains(moved, '>BOOK<')
+                            self.assertContains(room_timetable(source, self.day), 'cu-transfer-out')
+                            following = room_timetable(destination, self.day + timedelta(days=7))
+                            self.assertNotContains(following, 'class="cu-transferred-slot"')
+                            self.assertEqual(len(existing_cards(following)), 2)
                     ClassroomTransfer.objects.all().delete()
                     ClassroomTransferRequest.objects.all().delete()
+
+    def test_co_located_sections_keep_their_shared_slot_on_transfer(self):
+        self.client.force_login(self.admin)
+        source = 'VSP|ICT|101'
+        timetable = TimeTableMaster.objects.using('GITAM')
+        timetable.filter(pk=3).update(empid='SECOND', empname='Second instructor')
+        RoomMaster.objects.using('GITAM').filter(pk=2).update(capacity=60)
+        endpoint = reverse('running_classroom_transfer') + '?selection=1'
+
+        def submit(action, **details):
+            return self.client.post(endpoint, {'action': action, 'flow': 'timetable', **details},
+                                    content_type='application/json')
+
+        with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(8))):
+            periods = submit('range_periods', from_room=source, start_date=self.day.isoformat(),
+                             end_date=self.day.isoformat()).json()['periods']
+            self.assertEqual(len(periods), 2)
+            details = {
+                'keep_schedule': True, 'student_count': 30, 'room': 'VSP|LIB|201',
+                'selected': [{'key': period['key'], 'room': source} for period in periods],
+            }
+            checked = submit('validate_destination', **details)
+            self.assertEqual(checked.status_code, 200, checked.content)
+            timetable.filter(pk=3).update(subject_code='CS102')
+            updated = submit('range_periods', from_room=source, start_date=self.day.isoformat(),
+                             end_date=self.day.isoformat()).json()['periods']
+            details['selected'] = [{'key': period['key'], 'room': source} for period in updated]
+            self.assertContains(submit('validate_destination', **details), 'selected periods overlap', status_code=400)
 
     def test_individual_time_edits_recheck_every_occurrence_and_preserve_dates(self):
         self.client.force_login(self.admin)
@@ -948,9 +1031,17 @@ class ClassroomTransferTests(TransactionTestCase):
             self.assertContains(submit('validate_destination', **details, period_times={
                 week[1]['key']: {'start': '14:00', 'end': '15:00'},
             }), 'cannot exceed the original duration', status_code=400)
-            self.assertContains(submit('preview', **details, period_times={
+            overlapping_times = {
                 week[0]['key']: {'start': '12:00', 'end': '13:20'},
-            }), 'selected periods overlap', status_code=400)
+            }
+            preview = submit('preview', **details, period_times=overlapping_times)
+            warning = preview.json()['validation_issues']['room']
+            self.assertIn('selected periods overlap', warning)
+            self.assertIn('12:00–13:20', warning)
+            self.assertIn('13:00–13:50', warning)
+            self.assertEqual(preview.json()['rooms'], [])
+            self.assertContains(submit('validate_destination', **details, period_times=overlapping_times),
+                                'selected periods overlap', status_code=400)
             self.assertContains(submit('validate_destination', **details, period_times={
                 week[0]['key']: {'date': wednesday.isoformat(), 'start': '11:00', 'end': '13:00'},
             }), 'only a start and end time', status_code=400)

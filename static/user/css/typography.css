@@ -169,7 +169,7 @@ body td { font-weight: var(--font-weight-body) !important; line-height: 1.5 !imp
     -webkit-text-stroke: 0 !important;
 }
 
-/* Shared reference-style typography on the three classroom workspace pages. */
+/* Shared reference-style typography for classroom workspace content. */
 body.classroom-workspace {
     --font-primary: "Inter", "Segoe UI", Arial, sans-serif;
     --font-size-body: 14px;
@@ -184,6 +184,10 @@ body.classroom-workspace :is(.cu-page,.bw,.ba,.bn-page,.cu-dialog,#bw-dialog,#bw
 :not(.bx):not(.fa):not(.fas):not(.far):not(.fab):not(.bi):not([class^="ri-"]):not([class*=" ri-"]) {
     font-family: var(--font-primary) !important;
     letter-spacing: var(--letter-spacing-body) !important;
+    font-synthesis: none;
+}
+.cu-history-page :where(:not(i, svg, svg *, .bx, .fa, .fas, .far, .fab, .bi, [class^="ri-"], [class*=" ri-"])) {
+    font-family: var(--font-primary) !important;
     font-synthesis: none;
 }
 /* Navigation stays in normal page flow; it no longer floats over scrolled content. */

@@ -97,11 +97,13 @@
             const button = event.target.closest('[data-withdraw-transfer]');
             if (!button || button.disabled) return;
             const fromDialog = dialog?.open && dialog.contains(button);
+            const count = button.dataset.withdrawCount;
             button.disabled = true;
             if (fromDialog) dialog.close();
             const decision = await Swal.fire({
-                title: 'Withdraw this room transfer?',
-                text: 'This period will return to its original room if it is still available.',
+                title: count ? `Withdraw all ${count} eligible periods?` : 'Withdraw this room transfer?',
+                text: count ? 'The periods will return to their original rooms if all those rooms are available.'
+                    : 'This period will return to its original room if it is still available.',
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: 'Withdraw',

@@ -233,7 +233,7 @@ html:has(.cu-timetable-modal[open]) { overflow: hidden; }
 .cu-category-report tbody th{border-left:4px solid var(--category-border)}
 .cu-category-bar{display:inline-block;width:90px;height:7px;background:#52635f;border:1px solid var(--category-border);border-radius:8px;vertical-align:middle}
 .cu-category-bar span{display:block;height:100%;background:var(--category-bg);border-radius:8px}
-.cu-page .cu-grid .cu-category-slot{background:var(--category-bg)!important;color:var(--category-text)!important}
+.cu-page .cu-grid .cu-category-slot:not(:where(.cu-slot-user-booking)){background:var(--category-bg)!important;color:var(--category-text)!important}
 .cu-page .cu-grid .cu-slot-booked.cu-category-slot.cu-slot-passed {
     background: transparent !important;
     color: #4b5563 !important;

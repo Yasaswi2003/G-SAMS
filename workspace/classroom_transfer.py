@@ -149,7 +149,7 @@ def campus_classrooms(rooms, campus):
 
 
 def availability(catalog, faculty, row, day, start, end, *, schedules=None, room_key=None, restoring=False,
-                 all_campuses=False, excluded_bookings=(), explain=False):
+                 all_campuses=False, excluded_bookings=(), explain=False, original_room=False):
     rooms, by_key, aliases = catalog
     if not faculty['campus'] and not all_campuses:
         raise ValueError('The faculty member’s campus could not be determined from existing records.')
@@ -157,7 +157,10 @@ def availability(catalog, faculty, row, day, start, end, *, schedules=None, room
         [room for room in rooms if room['report_category_key'] in cu.TOTAL_CLASSROOM_CATEGORIES | {'psychology'}]
         if all_campuses else campus_classrooms(rooms, faculty['campus'])
     )
-    if not campus_rooms:
+    if original_room:
+        room = by_key.get(room_key)
+        campus_rooms = [room] if room and room['campus_key'] == faculty['campus'] else []
+    elif not campus_rooms:
         raise ValueError('No active classrooms are recorded for the faculty member’s campus.')
     if room_key is not None:
         campus_rooms = [room for room in campus_rooms if room['key'] == room_key]

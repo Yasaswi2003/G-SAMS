@@ -222,6 +222,15 @@ def destination_timetable(request, kind, pk):
     return cu.class_utilization(request)
 
 
+def history_room(key, label):
+    parts = label.split(' · ')
+    if len(parts) == 4 and parts[-1].startswith('Room '):
+        return {'name': parts[-1], 'location': ' · '.join(parts[:-1])}
+    campus, _, room = key.partition('|')
+    building, _, number = room.partition('|')
+    return {'name': f'Room {number}' if number else label, 'location': ' · '.join(filter(None, (campus, building)))}
+
+
 def entry(request, now, periods, copies, group=None):
     data = group.data if group else {}
     first = copies[0] if copies else None
@@ -234,7 +243,10 @@ def entry(request, now, periods, copies, group=None):
     return_query['open'] = entry_id
     periods = sorted(periods, key=lambda item: (item['date'], item['start'], item['subject_code']))
     results = []
+    sources, destinations = {}, {}
     for item in periods:
+        sources[item['from_room']] = history_room(item['from_room'], item['original'])
+        destinations[item['to_room']] = history_room(item['to_room'], item['destination'])
         room = item['from_room'] if item.get('withdrawn') else item['to_room']
         day = date.fromisoformat(item.get('new_date', item['date']))
         start, end = item.get('new_start', item['start']), item.get('new_end', item['end'])
@@ -254,11 +266,19 @@ def entry(request, now, periods, copies, group=None):
         withdrawn_at = item.get('withdrawn_at')
         if isinstance(withdrawn_at, str):
             withdrawn_at = datetime.fromisoformat(withdrawn_at)
-        results.append({**item, 'view': view, 'day': date.fromisoformat(item['date']), 'withdraw_url': withdraw_url,
+        original_day = date.fromisoformat(item['date'])
+        results.append({**item, 'view': view, 'day': original_day, 'withdraw_url': withdraw_url,
+                        'timing_changed': (item['start'], item['end']) != (start, end),
+                        'date_changed': original_day != day,
                         'new_day': day, 'new_timing': f'{start[:5]}–{end[:5]}',
                         'withdrawn_at': withdrawn_at,
                         'timing': f"{item['start'][:5]}–{item['end'][:5]}"})
     active_count = sum(not item.get('withdrawn') for item in periods)
+    eligible = [period for period in results if period['withdraw_url']]
+    bulk_url = ''
+    if eligible:
+        bulk_url = reverse('withdraw_room_transfer', args=('group', group.pk)) if group else eligible[0]['withdraw_url']
+    status = 'Withdrawn' if not active_count else 'Active' if active_count == len(periods) else 'Partly active'
     return {
         'id': entry_id, 'expanded': request.GET.get('open') == entry_id or entry_id in request.GET.getlist('expanded'),
         'at': group.confirmed_at if group else first.transferred_at, 'sessions': results,
@@ -268,6 +288,10 @@ def entry(request, now, periods, copies, group=None):
         or (actor.get_full_name() or actor.get_username() if actor else ''),
         'role': data.get('transferred_by_role') or (first.transferred_by_role if first else ''),
         'label': data.get('label'), 'withdrawn': not active_count, 'active_count': active_count,
+        'status': status, 'sources': list(sources.values()), 'destinations': list(destinations.values()),
+        'split_route': len(sources) > 1 or len(destinations) > 1,
+        'first_day': results[0]['day'], 'last_day': results[-1]['day'],
+        'bulk_url': bulk_url, 'withdrawable_count': len(eligible),
     }
 
 
@@ -359,7 +383,7 @@ def check_original_rooms(catalog, occurrences, periods):
             options = availability(
                 catalog, {'campus': room['campus_key']}, {'room_key': room['key'], 'occurrence_key': ''},
                 day, start, end,
-                schedules=schedule, room_key=room['key'], restoring=True,
+                schedules=schedule, room_key=room['key'], restoring=True, original_room=True,
                 excluded_bookings=[period['booking_id'] for period in periods if period.get('booking_id')],
             ) if room else []
             if not options or options[0]['state'] != 'Available':
@@ -388,7 +412,10 @@ def withdraw(request, kind, pk, booking_id=None):
         with transaction.atomic():
             lock_bookings()
             if kind in ('group', 'booking'):
-                group = ClassroomTransferRequest.objects.filter(pk=pk, transfer_type='immediate', status='completed').first()
+                groups = ClassroomTransferRequest.objects.filter(pk=pk, status='completed')
+                if kind == 'booking':
+                    groups = groups.filter(transfer_type='immediate')
+                group = groups.first()
                 if not group:
                     raise ValueError('This transfer is no longer available to withdraw.')
                 rows = group.occurrences.all() if kind == 'group' else ClassroomTransfer.objects.none()

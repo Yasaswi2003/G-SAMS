@@ -1,6 +1,12 @@
 <section class="ref-metrics" aria-label="Class utilization summary">
   <article class="ref-metric"><span class="ref-icon"><i class="bx bx-buildings"></i></span><div><p>Total Classrooms</p><strong>{{ design_summary.rooms }}</strong><small>Classrooms with a timetable</small></div><button type="button" class="cu-metric-report-open" aria-haspopup="dialog" aria-controls="cuTotalClassrooms" aria-label="View total classrooms"></button></article>
-  <article class="ref-metric"><span class="ref-icon"><i class="bx bx-bar-chart-alt-2"></i></span><div><div class="ref-metric-heading"><p>Avg Utilization</p>{% if category_summary %}<button type="button" class="cu-category-info" data-category-report-open aria-haspopup="dialog" aria-controls="cuCategoryReport" aria-label="View utilization by room category" title="View utilization by room category"><i class="bx bx-info-circle" aria-hidden="true"></i></button>{% endif %}</div><strong>{{ design_summary.utilization|floatformat:"-1" }}%</strong><small>Classes and confirmed bookings in these rooms</small></div></article>
+  <article class="ref-metric">
+    <span class="ref-icon"><i class="bx bx-bar-chart-alt-2"></i></span>
+    <div><p>Avg Utilization</p><strong>{{ design_summary.utilization|floatformat:"-1" }}%</strong><small>Classes and confirmed bookings in these rooms</small></div>
+    {% if category_summary %}
+    <button type="button" class="cu-metric-report-open" aria-haspopup="dialog" aria-controls="cuCategoryReport" aria-label="View utilization by room category"></button>
+    {% endif %}
+  </article>
   <article class="ref-metric"><span class="ref-icon ref-icon-gold"><i class="bx bx-time-five"></i></span><div><p>Peak Hour</p><strong class="ref-time">{{ design_summary.peak }}</strong><small>Highest classroom usage</small></div></article>
   <article class="ref-metric"><span class="ref-icon"><i class="bx bx-door-open"></i></span><div><p>Idle Rooms</p><strong>{{ design_summary.idle }}</strong><small>Unused this week or without a timetable</small></div><button type="button" class="cu-metric-report-open" aria-haspopup="dialog" aria-controls="cuIdleRooms" aria-label="View {{ design_summary.idle }} idle rooms"></button></article>
 </section>

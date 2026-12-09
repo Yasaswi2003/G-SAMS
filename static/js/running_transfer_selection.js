@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
     const dialog = document.querySelector('#running-transfer');
     if (!dialog) return;
 
@@ -39,6 +39,14 @@
     let rangeRequest;
     const loading = dialog.querySelector('[data-rt-loading]');
     const submit = form.querySelector('button[type="submit"]');
+    const submitLoader = submit.querySelector('[data-rt-submit-loader]');
+    const submitStatus = form.querySelector('[data-rt-submit-status]');
+    const preparing = document.querySelector('[data-rt-preparing]');
+    function setSubmissionLoading(active) {
+        submitLoader.hidden = !active;
+        submit.toggleAttribute('aria-busy', active);
+        submitStatus.textContent = active ? 'Checking classroom availability' : '';
+    }
     function setLoading(active) {
         loading.hidden = !active;
         form.hidden = active;
@@ -71,7 +79,13 @@
         const url = new URL(location.href);
         if (active) url.searchParams.set('transfer', 'running');
         else url.searchParams.delete('transfer');
-        location.assign(url);
+        if (!active) {
+            location.assign(url);
+            return;
+        }
+        if (!preparing.hidden) return;
+        preparing.hidden = false;
+        requestAnimationFrame(() => requestAnimationFrame(() => location.assign(url)));
     }
 
     function cancel() {
@@ -243,12 +257,12 @@
             bar.hidden = !state.active || (classroomPicker && !pickerStarted && keys.size === 0);
             const rangeLabel = !timetable && state.range?.from && state.range?.to
                 ? `${rangeDate.format(new Date(state.range.from))} – ${rangeDate.format(new Date(state.range.to))}` : '';
-            bar.querySelector('[data-rt-count]').textContent = [
+            bar.querySelector('[data-rt-count]').textContent = keys.size ? [
                 `${keys.size} period${keys.size === 1 ? '' : 's'} selected`,
                 `${days.size} date${days.size === 1 ? '' : 's'}`,
                 `${rooms.size} room${rooms.size === 1 ? '' : 's'}`,
                 rangeLabel,
-            ].filter(Boolean).join(' · ');
+            ].filter(Boolean).join(' · ') : '';
             bar.querySelector('[data-rt-proceed]').disabled = !keys.size || requestPending
                 || Boolean(state.range && !state.range.ready);
         }
@@ -317,15 +331,18 @@
 
     function filterDestinations() {
         if (!preview) return;
-        const building = field('building').value;
+        const requestedBuilding = field('building').value;
         const floor = field('floor').value;
         const room = field('room').value;
         const count = field('student_count').valueAsNumber || 0;
-        const matchesBuilding = item => (item.capacity === null || item.capacity >= count)
-            && (!building || building === item.building);
-        const inBuilding = preview.rooms.filter(matchesBuilding);
-        const floors = [...new Set(preview.buildings.filter(item => !building || item.key === building)
-            .flatMap(item => item.floors))].sort();
+        const available = preview.rooms.filter(item => item.capacity === null || item.capacity >= count);
+        const availableBuildings = new Set(available.map(item => item.building));
+        const buildings = preview.buildings.filter(item => availableBuildings.has(item.key));
+        options(field('building'), 'All buildings', buildings.map(item => [item.key, item.label]));
+        const building = availableBuildings.has(requestedBuilding) ? requestedBuilding : '';
+        field('building').value = building;
+        const inBuilding = available.filter(item => !building || building === item.building);
+        const floors = [...new Set(inBuilding.map(item => item.floor))].sort();
         options(field('floor'), 'All floors', floors.map(value => [value, value]));
         const selectedFloor = floors.includes(floor) ? floor : '';
         field('floor').value = selectedFloor;
@@ -345,13 +362,7 @@
             return;
         }
         const scope = selectedFloor ? `on Floor ${selectedFloor}` : building ? 'in this building' : 'on this campus';
-        const otherFloors = building && !matching.length
-            ? [...new Set(preview.rooms.filter(matchesBuilding).map(item => item.floor))].sort()
-            : [];
-        report([
-            `No available classrooms ${scope} for the selected periods.`,
-            otherFloors.length ? `Try ${otherFloors.length === 1 ? 'Floor' : 'floors'} ${otherFloors.join(', ')}.` : '',
-        ].filter(Boolean).join(' '), status);
+        report(`No available classrooms ${scope} for the selected periods.`, status);
     }
 
     function availabilityError(error) {
@@ -359,11 +370,38 @@
     }
 
     const formError = dialog.querySelector('[data-rt-error]');
+    const conflictDetails = dialog.querySelector('[data-rt-conflict-details]');
+
+    function reportFormWarning(message = '', issues = {}) {
+        const summaries = [];
+        const details = [];
+        for (const [kind, issue] of Object.entries(issues)) {
+            const [summary, ...lines] = issue.split('\n');
+            if (kind === 'class') {
+                const times = new Set(lines.map(line => line.match(/, (\d{2}:\d{2}–\d{2}:\d{2}):/)?.[1]).filter(Boolean));
+                summaries.push(times.size === 1 ? `This class already has another subject at ${[...times][0]}.` : summary);
+            } else {
+                summaries.push(summary);
+            }
+            details.push(...lines);
+        }
+        report(summaries.join(' ') || message, formError);
+        conflictDetails.open = false;
+        conflictDetails.hidden = !details.length;
+        conflictDetails.querySelector('p').textContent = details.join('\n');
+    }
+
     const roomFields = dialog.querySelector('[data-rt-room-fields]');
     const progress = document.querySelector('[data-rt-progress]');
     let savedTimings = {};
     let editingPeriod;
     let sourcePeriods = [];
+    let sourcePage = 0;
+    const sourcePageSize = 3;
+    const sourcePages = dialog.querySelector('[data-rt-source-pages]');
+    const sourcePageButtons = sourcePages.querySelectorAll('[data-rt-page-action]');
+    const sourceCurrentPage = sourcePages.querySelector('[data-rt-current-page]');
+    const sourcePageTotal = sourcePages.querySelector('[data-rt-page-total]');
     const clockLabel = value => value.length === 8 && value.endsWith(':00') ? value.slice(0, 5) : value;
 
     function periodTime(period) {
@@ -392,42 +430,104 @@
 
     function renderSource(periods) {
         sourcePeriods = periods;
-        const source = dialog.querySelector('[data-rt-source]');
-        const scroller = source.closest('.rt-source-table');
-        const scrollTop = scroller.scrollTop;
         const dates = new Set(periods.map(period => period.date)).size;
         const rooms = new Set(periods.map(period => period.room)).size;
         dialog.querySelector('[data-rt-source-count]').textContent =
             `${periods.length} selected · ${dates} date${dates === 1 ? '' : 's'} · ${rooms} room${rooms === 1 ? '' : 's'}`;
-        source.replaceChildren();
-        for (const period of periods) {
-            const row = source.insertRow();
-            row.insertCell().textContent = scheduleDate.format(new Date(period.date));
-            renderTimeCell(row.insertCell(), period);
-            row.insertCell().textContent = period.location;
-            row.insertCell().textContent = [period.subject_code, period.subject, period.class_label].filter(Boolean).join(' · ');
-            row.insertCell().textContent = [period.faculty, period.employee_id].filter(Boolean).join(' · ');
-        }
-        scroller.scrollTop = scrollTop;
+        renderSourcePage(sourcePage);
     }
 
-    function renderTimeCell(cell, period, effective = savedTimings[period.key] || period) {
+    function renderSourcePage(page) {
+        const pageCount = Math.ceil(sourcePeriods.length / sourcePageSize);
+        sourcePage = Math.max(0, Math.min(page, pageCount - 1));
+        const offset = sourcePage * sourcePageSize;
+        const source = dialog.querySelector('[data-rt-source]');
+        source.replaceChildren();
+        const periods = sourcePeriods.slice(offset, offset + sourcePageSize);
+        for (const period of periods) {
+            const row = source.insertRow();
+            for (const value of [
+                scheduleDate.format(new Date(period.date)),
+                period.location,
+                [period.subject_code, period.subject, period.class_label].filter(Boolean).join(' · '),
+                [period.faculty, period.employee_id].filter(Boolean).join(' · '),
+            ]) {
+                const label = document.createElement('span');
+                label.className = 'rt-source-label';
+                label.textContent = label.title = value;
+                row.insertCell().append(label);
+            }
+            renderTimeCell(row.insertCell(), period);
+        }
+        for (let index = periods.length; index < sourcePageSize; index++) {
+            const row = source.insertRow();
+            row.className = 'rt-source-placeholder';
+            row.setAttribute('aria-hidden', 'true');
+            row.insertCell().colSpan = 5;
+        }
+        sourcePages.hidden = pageCount < 2;
+        sourceCurrentPage.textContent = sourcePage + 1;
+        sourcePageTotal.textContent = pageCount;
+        setSourcePagesDisabled(Boolean(editingPeriod));
+    }
+
+    function sourcePageTargets() {
+        const last = Math.max(0, Math.ceil(sourcePeriods.length / sourcePageSize) - 1);
+        return {first: 0, previous: Math.max(0, sourcePage - 1), next: Math.min(last, sourcePage + 1), last};
+    }
+
+    function setSourcePagesDisabled(disabled) {
+        const targets = sourcePageTargets();
+        for (const button of sourcePageButtons) {
+            button.disabled = disabled || targets[button.dataset.rtPageAction] === sourcePage;
+        }
+    }
+
+    for (const button of sourcePageButtons) {
+        button.addEventListener('click', () => renderSourcePage(sourcePageTargets()[button.dataset.rtPageAction]));
+    }
+
+    function scheduleTimeLine(period, prefix = '') {
         const time = document.createElement('span');
-        time.textContent = `${clockLabel(effective.start)}–${clockLabel(effective.end)}`;
+        time.textContent = `${prefix}${clockLabel(period.start)}–${clockLabel(period.end)}`;
+        time.className = 'rt-source-time';
+        time.title = time.textContent;
+        return time;
+    }
+
+    function renderTimeCell(cell, period, edited = savedTimings[period.key], checking = false) {
+        const line = document.createElement('div');
+        line.className = 'rt-source-time-line';
+        line.append(scheduleTimeLine(period));
         const edit = document.createElement('button');
         edit.type = 'button';
         edit.dataset.rtInlineEdit = period.key;
         edit.className = 'rt-inline-edit';
-        edit.textContent = 'Edit';
+        edit.title = 'Edit time';
+        const icon = document.createElement('i');
+        icon.className = checking ? 'rt-spinner' : 'bx bx-pencil';
+        icon.setAttribute('aria-hidden', 'true');
+        edit.append(icon);
         edit.disabled = Boolean(editingPeriod);
         edit.setAttribute('aria-label', `Edit time for ${period.subject_code || period.subject}, ${periodTime(period)}`);
         edit.addEventListener('click', () => openTimeEditor(cell, period));
-        cell.replaceChildren(time, edit);
+        line.append(edit);
+        cell.replaceChildren(line);
+        if (edited) cell.append(scheduleTimeLine(edited, 'New: '));
+        if (checking) {
+            edit.title = 'Checking edited time';
+            const status = document.createElement('span');
+            status.className = 'rt-source-time';
+            status.setAttribute('role', 'status');
+            status.textContent = 'Checking time…';
+            cell.append(status);
+        }
     }
 
     function openTimeEditor(cell, period) {
         if (editingPeriod) return;
         editingPeriod = period.key;
+        setSourcePagesDisabled(true);
         invalidatePendingValidation();
         roomFields.disabled = true;
         const editor = document.createElement('div');
@@ -459,7 +559,8 @@
         cancel.textContent = 'Cancel';
         actions.append(save, cancel);
         editor.append(duration, error, actions);
-        cell.replaceChildren(editor);
+        const originalTime = scheduleTimeLine(period, 'Original: ');
+        cell.replaceChildren(originalTime, editor);
         const [start, end] = editor.querySelectorAll('input');
         start.focus();
         for (const button of dialog.querySelectorAll('[data-rt-inline-edit]')) button.disabled = true;
@@ -476,19 +577,22 @@
                 draft[period.key] = {start: start.value, end: end.value};
             } else delete draft[period.key];
             report('', error);
-            renderTimeCell(cell, period, draft[period.key] || period);
+            renderTimeCell(cell, period, draft[period.key] ?? null, true);
             const failure = await loadDestinations(false, true, draft);
             if (failure && editingPeriod === period.key && dialog.open) {
-                cell.replaceChildren(editor);
+                cell.replaceChildren(originalTime, editor);
                 report(failure, error);
                 start.focus();
             } else if (!editingPeriod && dialog.open) {
+                renderTimeCell(cell, period);
+                setSourcePagesDisabled(false);
                 for (const button of dialog.querySelectorAll('[data-rt-inline-edit]')) button.disabled = false;
                 focusPeriodEdit(period.key);
             }
         });
         cancel.addEventListener('click', async () => {
             editingPeriod = undefined;
+            setSourcePagesDisabled(false);
             renderTimeCell(cell, period);
             for (const button of dialog.querySelectorAll('[data-rt-inline-edit]')) button.disabled = false;
             focusPeriodEdit(period.key);
@@ -512,7 +616,12 @@
         list.className = 'rt-schedule-lines';
         for (const period of sourcePeriods) {
             const item = document.createElement('li');
-            item.textContent = [period.subject_code || period.subject, periodTime(schedule[period.key] || period)].filter(Boolean).join(' · ');
+            const icon = document.createElement('i');
+            icon.className = 'bx bx-calendar';
+            icon.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('span');
+            label.textContent = [period.subject_code || period.subject, periodTime(schedule[period.key] || period)].filter(Boolean).join(' · ');
+            item.append(icon, label);
             list.append(item);
         }
         return list;
@@ -521,36 +630,31 @@
     function invalidatePendingValidation() {
         scheduleRequest?.abort();
         scheduleRequest = undefined;
+        setSubmissionLoading(false);
         invalidate();
     }
 
     function populateDestinations(result) {
         preview = result;
-        const selectedBuilding = field('building').value;
-        const buildings = result.buildings.map(building => [building.key, building.label]);
-        options(field('building'), 'All buildings', buildings);
-        if (buildings.some(([key]) => key === selectedBuilding)) field('building').value = selectedBuilding;
         filterDestinations();
-        report(result.schedule_warning || (result.rooms.length ? '' : 'No classroom is available for all selected periods.'),
-            formError);
+        reportFormWarning(result.schedule_warning || (result.rooms.length ? '' : 'No classroom is available for all selected periods.'));
     }
 
     async function validateRoom() {
         if (editingPeriod) return;
-        scheduleRequest?.abort();
-        scheduleRequest = undefined;
         const room = field('room').value;
-        invalidate();
-        if (!room && preview?.rooms.length) report(Object.values(preview.validation_issues || {}).join('\n'), formError);
+        invalidatePendingValidation();
+        if (!room && preview?.rooms.length) reportFormWarning('', preview.validation_issues);
         if (!room || !preview) return;
         const timeOptions = destinationTimeOptions();
         const controller = new AbortController();
         scheduleRequest = controller;
+        setSubmissionLoading(true);
         const details = {
             room, student_count: field('student_count').valueAsNumber,
             destination_campus: field('destination_campus').value, keep_schedule: true, ...timeOptions,
         };
-        report('', formError);
+        reportFormWarning();
         try {
             const selection = state.selected;
             await request('validate_destination', selection, details, controller.signal);
@@ -561,10 +665,13 @@
             submit.disabled = false;
         } catch (error) {
             if (!controller.signal.aborted) {
-                report(availabilityError(error), formError);
+                reportFormWarning(availabilityError(error), error.validationIssues);
             }
         } finally {
-            if (scheduleRequest === controller) scheduleRequest = undefined;
+            if (scheduleRequest === controller) {
+                scheduleRequest = undefined;
+                setSubmissionLoading(false);
+            }
         }
     }
 
@@ -580,13 +687,17 @@
         preview = undefined;
         field('room').disabled = true;
         report('', dialog.querySelector('[data-rt-room-filter-status]'));
-        report('', formError);
-        if (!preserveFilters) {
+        reportFormWarning();
+        if (initial) {
             setLoading(true);
+        } else {
+            setSubmissionLoading(true);
+        }
+        if (!preserveFilters) {
             roomFields.disabled = true;
         }
         if (initial) dialog.showModal();
-        const minimumLoadingTime = preserveFilters ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, 350));
+        const minimumLoadingTime = initial ? new Promise(resolve => setTimeout(resolve, 350)) : Promise.resolve();
         const controller = new AbortController();
         scheduleRequest = controller;
         const selected = state.selected;
@@ -606,19 +717,21 @@
             if (draft === null) renderSource(result.periods);
             populateDestinations(result);
             const issues = {...result.validation_issues};
-            const conflict = previousRoom && !field('room').value && result.conflicts?.find(item => item.key === previousRoom);
-            if (conflict) issues.room = `${conflict.room} is unavailable.\n${conflict.periods.join('\n')}`;
-            if (Object.keys(issues).length) report(Object.values(issues).join('\n'), formError);
+            const conflict = previousRoom && !field('room').value
+                && result.conflicts?.find(item => item.key === previousRoom);
+            if (conflict && !issues.room) issues.room = `${conflict.room} is unavailable.\n${conflict.periods.join('\n')}`;
+            if (Object.keys(issues).length) reportFormWarning('', issues);
         } catch (error) {
             if (!controller.signal.aborted) {
                 if (draft !== null) {
                     return availabilityError(error);
-                } else report(availabilityError(error), formError);
+                } else reportFormWarning(availabilityError(error), error.validationIssues);
             }
         } finally {
             await minimumLoadingTime;
             if (scheduleRequest === controller) {
                 scheduleRequest = undefined;
+                setSubmissionLoading(false);
                 roomFields.disabled = Boolean(editingPeriod) || !field('destination_campus').value;
                 setLoading(false);
                 if (preserveFilters && preview && field('room').value) await validateRoom();
@@ -633,6 +746,7 @@
         form.reset();
         savedTimings = {};
         editingPeriod = undefined;
+        sourcePage = 0;
         options(field('destination_campus'), 'Choose a campus', []);
         renderSource([]);
         try {
@@ -747,6 +861,7 @@
     dialog.addEventListener('close', () => scheduleRequest?.abort());
 
     const progressTitle = progress.querySelector('[data-rt-progress-title]');
+    const progressTimeline = progress.querySelector('[data-rt-progress-timeline]');
     const progressMessage = progress.querySelector('[data-rt-progress-message]');
     const progressCheck = progress.querySelector('[data-rt-progress-check]');
     const progressClose = progress.querySelector('[data-rt-progress-close]');
@@ -758,7 +873,7 @@
         const url = new URL(location.href);
         const slots = Object.values(schedule);
         const date = slots.map(period => period.date).sort()[0];
-        for (const name of ['transfer', 'timetable_popup', 'booking_id', 'semester', 'period']) {
+        for (const name of ['transfer', 'booking_id']) {
             url.searchParams.delete(name);
         }
         for (const [name, value] of Object.entries({room: room.key, campus, building: room.building, floor: room.floor, date})) {
@@ -771,10 +886,19 @@
         return url;
     }
 
+    function showProgressStage(stage) {
+        [...progressTimeline.children].forEach((step, index) => {
+            step.classList.toggle('rt-stage-done', index < stage);
+            if (index === stage) step.setAttribute('aria-current', 'step');
+            else step.removeAttribute('aria-current');
+        });
+    }
+
     function showProgress(status, title, message = '') {
         progress.dataset.status = status;
         progressTitle.textContent = title;
         progressMessage.textContent = message;
+        progressTimeline.hidden = status !== 'pending';
         progressCheck.hidden = status !== 'success';
         progressClose.hidden = status === 'pending';
         progressReceipt.hidden = status !== 'success';
@@ -787,7 +911,7 @@
     progress.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     progressClose.addEventListener('click', () => progress.close());
     progress.addEventListener('close', () => {
-        if (completedTimetable) (hostingFrame ? window.parent.location : location).assign(completedTimetable);
+        if (completedTimetable) location.replace(completedTimetable);
         else if (dialog.open) validateRoom();
     });
 
@@ -797,7 +921,7 @@
         const details = validated;
         const destination = validatedRoom;
         const back = dialog.querySelector('[data-rt-back]');
-        const cancelButton = form.querySelector('[data-rt-cancel]');
+        const cancelButton = dialog.querySelector('[data-rt-cancel]');
         saving = submit.disabled = back.disabled = cancelButton.disabled = true;
         const sourceNumbers = [...new Set(sourcePeriods.map(period => period.code))].filter(Boolean);
         progress.querySelector('[data-rt-source-number]').textContent =
@@ -808,11 +932,13 @@
         const destinationLocation = destination.label.split(' · ').slice(0, -1).join(' · ');
         progress.querySelector('[data-rt-destination-number]').textContent = destinationNumber;
         progress.querySelector('[data-rt-progress-destination]').textContent = destinationLocation;
-        showProgress('pending', 'Transferring Class...', 'Please wait while we update the timetable.');
+        showProgressStage(0);
+        showProgress('pending', 'Transferring Class...');
         try {
             const result = await request('save', state.selected, {
                 ...details, reason: field('reason').value, remarks: field('remarks').value,
             });
+            showProgressStage(1);
             completedTimetable = timetableDestination(destination, details.destination_campus, result.schedule);
             invalidate();
             state = {active: false, selected: [], faculty: '', filter: false};
@@ -822,11 +948,16 @@
             progress.querySelector('[data-rt-success-room]').textContent = destinationNumber;
             progress.querySelector('[data-rt-success-location]').textContent = destinationLocation;
             progress.querySelector('[data-rt-success-schedule]').replaceChildren(...scheduleSummary(result.schedule).children);
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                await new Promise(resolve => window.setTimeout(resolve, 280));
+                showProgressStage(2);
+                await new Promise(resolve => window.setTimeout(resolve, 280));
+            }
             showProgress('success', 'Class transferred successfully.');
         } catch (error) {
             invalidate();
-            report(error.message, formError);
-            showProgress('error', 'Transfer could not be completed', error.message);
+            reportFormWarning(error.message, error.validationIssues);
+            showProgress('error', 'Transfer could not be completed', formError.textContent);
         } finally {
             saving = back.disabled = cancelButton.disabled = false;
         }
@@ -853,6 +984,7 @@
     synchronize();
     if (timetable && state.active && state.range) loadRange();
     window.addEventListener('pageshow', event => {
+        preparing.hidden = true;
         if (!event.persisted) return;
         restore();
         if (classroomPicker && !state.selected.length) state.active = false;

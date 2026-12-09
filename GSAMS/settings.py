@@ -138,6 +138,14 @@ if os.getenv('VERCEL') == '1':
 
 
 
+# Class Utilization teaching periods, from the Registrar's 2026–27 senior
+# calendar for Business, Humanities, Science, Core Engineering and CSE.
+# https://www.gitam.edu/academics/academic-calendar
+CLASS_UTILIZATION_SEMESTER_DATES = {
+    '2026-2027#ODD': ('2026-06-29', '2026-11-06'),
+    '2026-2027#EVEN': ('2026-11-30', '2027-04-16'),
+}
+
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
 

@@ -4,10 +4,12 @@
 <link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=17">
+<link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=20">
+<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
 {% endblock %}
+{% block late_typography %}{% endblock %}
 {% block body %}
-<main class="classroom-design cu-page cm-manage">
+<main class="classroom-design cu-page cm-manage cu-history-page">
     <header class="cm-manage-hero cu-transfer-history-header">
         <h1>Transfer History</h1>
         <a class="cu-button cu-button-primary" href="{% url 'class_utilization' %}">Back to Class Utilization</a>
@@ -31,33 +33,59 @@
         {% for transfer in records %}
         <details class="cm-manage-card cu-transfer-history-entry" id="{{ transfer.id }}"{% if transfer.expanded %} open{% endif %} data-transfer-entry>
             <summary>
-                <strong>{{ transfer.sessions|length }} period{{ transfer.sessions|length|pluralize }}</strong>
-                &middot; {{ transfer.active_count }} active
-                &middot; {{ transfer.at|date:'d M Y, H:i' }}
-                {% if transfer.label %}&middot; {{ transfer.label }}{% endif %}
-                {% if transfer.withdrawn %}&middot; Withdrawn{% endif %}
-                {% if transfer.actor %}&middot; {{ transfer.actor }}{% endif %}
+                <span class="cu-history-heading">
+                    <strong>{% for room in transfer.sources %}{{ room.name }}{% if not forloop.last %}, {% endif %}{% endfor %}
+                        <span aria-label="to">→</span>
+                        {% for room in transfer.destinations %}{{ room.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</strong>
+                    <span class="cu-history-pill" data-status="{{ transfer.status|slugify }}">{{ transfer.status }}</span>
+                    {% if transfer.reason %}<span class="cu-history-pill">{{ transfer.reason }}</span>{% endif %}
+                </span>
+                <span class="cu-history-meta">
+                    For {{ transfer.first_day|date:'d M Y' }}{% if transfer.first_day != transfer.last_day %} – {{ transfer.last_day|date:'d M Y' }}{% endif %}
+                    &middot; <strong>{{ transfer.sessions|length }} period{{ transfer.sessions|length|pluralize }}</strong> ({{ transfer.active_count }} active)
+                    {% if transfer.actor %}&middot; by {{ transfer.actor }}{% endif %}
+                    &middot; {{ transfer.at|date:'d M Y, H:i' }}
+                </span>
             </summary>
-            <p>{{ transfer.reason }}{% if transfer.remarks %} &middot; {{ transfer.remarks }}{% endif %}</p>
-            <div class="cm-table-wrap"><table class="cm-table">
-                <thead><tr><th scope="col">Original date and time</th><th scope="col">New date and time</th><th scope="col">Subject</th>
-                    <th scope="col">Faculty</th><th scope="col">From room</th><th scope="col">To room</th>
-                    <th scope="col">Timetable</th></tr></thead>
-                <tbody>
-                    {% for period in transfer.sessions %}<tr>
-                        <td>{{ period.day|date:'d M Y' }} &middot; {{ period.timing }}</td>
-                        <td>{{ period.new_day|date:'d M Y' }} &middot; {{ period.new_timing }}</td>
-                        <td><strong>{{ period.subject_code }}</strong> {{ period.subject }}</td>
-                        <td>{{ period.faculty }}</td><td>{{ period.original }}</td><td>{{ period.destination }}</td>
-                        <td><div class="cu-transfer-history-actions">
-                            <a class="cm-primary cu-transfer-history-view" data-transfer-view href="{{ period.view }}">View</a>
-                            {% if period.withdraw_url %}<button type="button" data-withdraw-transfer="{{ period.withdraw_url }}">Withdraw</button>{% endif %}
-                            </div>
-                            {% if period.withdrawn %}<small>Restored to original room{% if period.withdrawn_by %} &middot; Withdrawn by {{ period.withdrawn_by }}{% endif %}{% if period.withdrawn_at %} &middot; {{ period.withdrawn_at|date:"d M Y, H:i" }}{% endif %}</small>{% endif %}
-                        </td>
-                    </tr>{% endfor %}
-                </tbody>
-            </table></div>
+            <div class="cu-history-body">
+                <div class="cu-history-route">
+                    <div class="cu-history-room"><span>From</span>
+                        {% for room in transfer.sources %}<strong>{{ room.name }}</strong><small>{{ room.location }}</small>{% endfor %}
+                    </div>
+                    <span aria-hidden="true">→</span>
+                    <div class="cu-history-room"><span>To</span>
+                        {% for room in transfer.destinations %}<strong>{{ room.name }}</strong><small>{{ room.location }}</small>{% endfor %}
+                    </div>
+                </div>
+                {% if transfer.label or transfer.remarks %}<p class="cu-history-meta">
+                    {{ transfer.label }}{% if transfer.label and transfer.remarks %} &middot; {% endif %}{{ transfer.remarks }}
+                </p>{% endif %}
+                <ul class="cu-history-periods" aria-label="Transferred periods">
+                    {% for period in transfer.sessions %}
+                    <li{% if period.withdrawn %} class="cu-history-withdrawn"{% endif %}>
+                        <div class="cu-history-time">
+                            {% if period.date_changed %}<small>{{ period.day|date:'d M Y' }} → {{ period.new_day|date:'d M Y' }}</small>
+                            {% elif transfer.first_day != transfer.last_day %}<small>{{ period.day|date:'d M Y' }}</small>{% endif %}
+                            {% if period.timing_changed %}<del>{{ period.timing }}</del><strong>{{ period.new_timing }}</strong>
+                            {% else %}<span>{{ period.timing }}</span>{% endif %}
+                        </div>
+                        <div class="cu-history-class">
+                            <span class="cu-history-subject" title="{{ period.subject_code }} {{ period.subject }}"><code>{{ period.subject_code }}</code> {{ period.subject }}</span>
+                            <small>{{ period.faculty }}</small>
+                            {% if transfer.split_route %}<small>{{ period.original }} → {{ period.destination }}</small>{% endif %}
+                        </div>
+                        <div class="cu-history-actions">
+                            <a data-transfer-view href="{{ period.view }}">View</a>
+                            {% if period.withdraw_url %}<button type="button" data-withdraw-transfer="{{ period.withdraw_url }}">Withdraw</button>
+                            {% elif period.withdrawn %}<small title="Restored to original room{% if period.withdrawn_by %} · Withdrawn by {{ period.withdrawn_by }}{% endif %}{% if period.withdrawn_at %} · {{ period.withdrawn_at|date:'d M Y, H:i' }}{% endif %}">Withdrawn</small>{% endif %}
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% if transfer.bulk_url %}<footer class="cu-history-footer">
+                    <button type="button" data-withdraw-transfer="{{ transfer.bulk_url }}" data-withdraw-count="{{ transfer.withdrawable_count }}">Withdraw all {{ transfer.withdrawable_count }} period{{ transfer.withdrawable_count|pluralize }}</button>
+                </footer>{% endif %}
+            </div>
         </details>
         {% empty %}<p>No transfers match these filters.</p>{% endfor %}
         {% if records.has_other_pages %}<nav aria-label="Transfer history pages">
@@ -67,5 +95,5 @@
         </nav>{% endif %}
     </section>
 </main>
-<script defer src="{% static 'js/room_transfer_history.js' %}?v=10"></script>
+<script defer src="{% static 'js/room_transfer_history.js' %}?v=11"></script>
 {% endblock %}

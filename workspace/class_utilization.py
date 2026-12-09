@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import DatabaseError, transaction
 from django.db.models import Q
@@ -60,6 +61,18 @@ def get_current_semester(today=None):
     start_year = today.year if today.month >= 7 else today.year - 1
     term = "ODD" if today.month >= 7 else "EVEN"
     return f"{start_year}-{start_year + 1}#{term}"
+
+
+def _semester_weeks(bounds):
+    if not bounds:
+        return {}
+    start, end = map(date.fromisoformat, bounds)
+    first_monday = start - timedelta(days=start.weekday())
+    weeks = {}
+    for number, offset in enumerate(range(0, (end - first_monday).days + 1, 7), start=1):
+        # Keep the reference date inside the semester even when Week 1 starts in the previous term.
+        weeks[f"week-{number}"] = max(start, first_monday + timedelta(days=offset))
+    return weeks
 
 
 def _get_active_semester(semesters, today=None):
@@ -614,7 +627,7 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
     return schedules
 
 
-def _filters(request, rooms, schedules, semesters, reference_date=None):
+def _filters(request, rooms, schedules, semesters, reference_date=None, *, period_semester=None):
     campus_labels = {room["campus_key"]: room["campus"] for room in rooms}
     for row in schedules:
         if row.get("campus_key"):
@@ -719,8 +732,8 @@ def _filters(request, rooms, schedules, semesters, reference_date=None):
         room_matches = {room["key"] for room in available_rooms}
         room_choices = available_rooms
 
-    # Follow the viewed date automatically; stale URL semester values cannot pin a term.
-    current_semester = get_current_semester(reference_date)
+    # Follow the viewed date unless a numbered period resolves to a configured semester.
+    current_semester = period_semester or get_current_semester(reference_date)
     selected_semester = current_semester if current_semester in semesters else ''
 
     return {
@@ -878,14 +891,22 @@ def class_utilization(request):
         now = timezone.localtime(now)
     today = now.date()
     current_minutes = _minutes(now.time())
-    selected_period = request.GET.get("period", "")
-    week_offsets = {"past": -7, "current": 0, "next": 7}
-    if selected_period not in week_offsets:
-        selected_period = ""
-    period_date = today
-    if selected_period in {"past", "next"}:
-        period_date += timedelta(days=week_offsets[selected_period] - today.weekday())
-    reference_day = selected_date or period_date
+    current_term = get_current_semester(today)
+    requested_period = request.GET.get("period", "current")
+    reference_day = selected_date or today
+    semester_dates = settings.CLASS_UTILIZATION_SEMESTER_DATES
+    period_semester = None
+    if requested_period.startswith("week-"):
+        semester = _normalise_semester(request.GET.get("semester")) or current_term
+        requested_day = _semester_weeks(semester_dates.get(semester)).get(requested_period)
+        if requested_day is not None:
+            monday = requested_day - timedelta(days=requested_day.weekday())
+            if selected_date is None or monday <= selected_date <= monday + timedelta(days=6):
+                period_semester = semester
+                reference_day = selected_date or requested_day
+    elif not selected_date and requested_period in {"past", "next"}:
+        offset = -7 if requested_period == "past" else 7
+        reference_day += timedelta(days=offset - today.weekday())
     preview_periods = []
     if selected_date and request.GET.get('room') in room_by_key and active_role in ('ADMIN', 'DOI'):
         for span in request.GET.get('transfer_preview', '').split(',')[:24]:
@@ -897,6 +918,17 @@ def class_utilization(request):
                 preview_periods.append((_minutes(start), _minutes(end)))
     week_start = reference_day - timedelta(days=reference_day.weekday())
     week_end = week_start + timedelta(days=6)
+    viewed_term = period_semester or get_current_semester(reference_day)
+    period_weeks = _semester_weeks(semester_dates.get(viewed_term))
+    selected_period = "current"
+    next_monday = today + timedelta(days=7 - today.weekday())
+    if not period_semester and week_start == next_monday:
+        selected_period = "next"
+    elif period_semester or viewed_term != current_term or not week_start <= today <= week_end:
+        selected_period = next(
+            (value for value, day in period_weeks.items() if week_start <= day <= week_end),
+            "current",
+        )
     from .holidays import closures_on, day_annotations, year_available
     teacher_emails = _load_teacher_email_map()
 
@@ -909,7 +941,8 @@ def class_utilization(request):
         query.setdefault('floor',linked_room.get('floor_code','') or '__unrecorded__')
         request.GET = query
 
-    filters = _filters(request, rooms, [], semesters, reference_date=reference_day)
+    filters = _filters(request, rooms, [], semesters, reference_date=reference_day,
+                       period_semester=period_semester)
     revision_popup = revision_context is not None and request.GET.get('revision_popup') == '1'
     maintenance_picker = request.GET.get('maintenance_picker') == '1'
     if maintenance_picker and active_role != 'ADMIN':
@@ -938,11 +971,11 @@ def class_utilization(request):
     schedules = [row for row in schedules if row.get('room_key') in room_by_key]
     timetabled_room_keys = {row["room_key"] for row in schedules}
     card_schedules = schedules
-    if not scoped_room and (filters['selected_semester'] != get_current_semester(today)
+    if not scoped_room and (filters['selected_semester'] != current_term
                             or not week_start <= today <= week_end):
         try:
             card_schedules = _load_timetable(
-                get_current_semester(today), room_by_key, room_aliases, teacher_emails, week_start=today,
+                current_term, room_by_key, room_aliases, teacher_emails, week_start=today,
             )
         except (DatabaseError, KeyError, TypeError, ValueError):
             card_schedules = []
@@ -951,8 +984,18 @@ def class_utilization(request):
     campuses = {room['campus'] for room in rooms} | {row.get('campus', '') for row in schedules}
     closed_days = {(day, campus) for day, day_date in week_dates.items() for campus in campuses
                    if closures_on(day_date, campus)}
-    schedules = [row for row in schedules if (row['weekday'], row.get('campus', '')) not in closed_days]
-    filters = _filters(request, rooms, schedules, semesters, reference_date=reference_day)
+    if period_semester:
+        term_start, term_end = map(date.fromisoformat, semester_dates[period_semester])
+        term_days = {day for day, day_date in week_dates.items() if term_start <= day_date <= term_end}
+    else:
+        term_days = {day for day, day_date in week_dates.items() if get_current_semester(day_date) == viewed_term}
+    schedules = [
+        row for row in schedules
+        if row['weekday'] in term_days
+        and (row['weekday'], row.get('campus', '')) not in closed_days
+    ]
+    filters = _filters(request, rooms, schedules, semesters, reference_date=reference_day,
+                       period_semester=period_semester)
     selected_semester = filters["selected_semester"]
     master_buildings = {room['building_key'] for room in rooms}
     filters['buildings'] = [building for building in filters['buildings'] if building['key'] in master_buildings]
@@ -1315,7 +1358,15 @@ def class_utilization(request):
                      and booking['end_minutes'] <= elapsed_minutes)
                 for booking in cell_bookings
             ]
-            display_events = [dict(event, elapsed=event['end_minutes'] <= elapsed_minutes) for event in events]
+            display_events = [
+                dict(
+                    event,
+                    elapsed=event['end_minutes'] <= elapsed_minutes,
+                    in_session=booking_date == today and event['start_minutes'] <= current_minutes < event['end_minutes'],
+                    faculty_initials=''.join(part[0].upper() for part in (event.get('instructor_name') or '').split()[:2]),
+                )
+                for event in events
+            ]
             if transfer_destination:
                 focus_periods = [item for item in transfer_destination['periods']
                                  if item['destination_day'] == booking_date]
@@ -1375,6 +1426,25 @@ def class_utilization(request):
                 "booking_date": booking_date.isoformat(),
             })
         grid_rows.append(grid_row)
+
+    if filters['selected_room_key'] and not (
+        transfer_picker or transfer_history_view or transfer_destination or maintenance_picker or revision_popup
+    ):
+        for day_cells in zip(*(row['cells'] for row in grid_rows)):
+            first_cell = previous_event = None
+            for cell in day_cells:
+                event = cell['events'][0] if (
+                    len(cell['events']) == 1 and not cell['bookings'] and not cell['transfer_out']
+                    and not cell['is_holiday'] and not cell['has_maintenance'] and not cell['highlighted']
+                    and not cell['maintenance_focused'] and not cell['maintenance_available']
+                    and not cell['free_rooms']
+                ) else None
+                if event and not event.get('transferred') and event == previous_event:
+                    first_cell['rowspan'] = first_cell.get('rowspan', 1) + 1
+                    cell['covered_by_class'] = True
+                else:
+                    first_cell = cell
+                previous_event = event
 
     first_focused_cell = next((cell for row in grid_rows for cell in row['cells'] if cell['transfer_focused']), None)
     if first_focused_cell:
@@ -1533,6 +1603,7 @@ def class_utilization(request):
         query['date'] = day.isoformat()
         query['semester'] = selected_semester
         return '?' + query.urlencode()
+
     if timetable_popup:
         back_query = request.GET.copy()
         for key in ('timetable_popup', 'room', 'booking_id'):

@@ -1,51 +1,80 @@
+<div class="rt-preparing" data-rt-preparing role="status" hidden>
+    <span class="rt-spinner" aria-hidden="true"></span> Preparing Room Transfer...
+</div>
 <dialog id="running-transfer" class="cm-dialog rt-transfer-details"
         aria-labelledby="running-transfer-title" data-endpoint="{% url 'running_classroom_transfer' %}">
-    <header class="cm-dialog-head"><h2 id="running-transfer-title">Choose Destination Classroom</h2></header>
+    <header class="cm-dialog-head">
+        <h2 id="running-transfer-title">Choose Destination Classroom</h2>
+        <button type="button" class="rt-destination-close" data-rt-cancel aria-label="Cancel transfer">&times;</button>
+    </header>
     <form class="rt-destination-form">
         {% csrf_token %}
         <div class="cm-form-body">
             <section class="rt-source-summary" aria-labelledby="rt-selected-schedule">
                 <h3 id="rt-selected-schedule">Selected Schedule Details</h3>
                 <p data-rt-source-count></p>
-                <div class="cm-table-wrap rt-source-table">
+                <div class="rt-source-table">
                     <table class="cm-table" aria-labelledby="rt-selected-schedule">
+                        <colgroup>
+                            <col class="rt-col-date"><col class="rt-col-room"><col>
+                            <col class="rt-col-faculty"><col class="rt-col-time">
+                        </colgroup>
                         <thead>
                             <tr>
-                                <th scope="col">Original date</th>
-                                <th scope="col">Original time</th>
-                                <th scope="col">Original room</th>
-                                <th scope="col">Class / Section</th>
-                                <th scope="col">Faculty / Employee ID</th>
+                                <th scope="col"><span class="rt-source-label">Original date</span></th>
+                                <th scope="col"><span class="rt-source-label">Original room</span></th>
+                                <th scope="col"><span class="rt-source-label">Class / Section</span></th>
+                                <th scope="col"><span class="rt-source-label">Faculty / Employee ID</span></th>
+                                <th scope="col"><span class="rt-source-label">Time</span></th>
                             </tr>
                         </thead>
                         <tbody data-rt-source></tbody>
                     </table>
                 </div>
+                <nav class="rt-source-pagination" data-rt-source-pages aria-label="Selected schedule pages" hidden>
+                    <button type="button" data-rt-page-action="first" aria-label="First page">&Lt;</button>
+                    <button type="button" data-rt-page-action="previous" aria-label="Previous page">&lsaquo;</button>
+                    <span class="rt-source-page-summary" role="status" aria-atomic="true">
+                        <span class="rt-source-page-current" data-rt-current-page>1</span>
+                        <span>of <span data-rt-page-total>1</span></span>
+                    </span>
+                    <button type="button" data-rt-page-action="next" aria-label="Next page">&rsaquo;</button>
+                    <button type="button" data-rt-page-action="last" aria-label="Last page">&Gt;</button>
+                </nav>
             </section>
             <fieldset class="rt-room-fields" data-rt-room-fields aria-label="Destination classroom" disabled>
                 <div class="cm-fields">
                     <label>Campus <select name="destination_campus"></select></label>
                     <label>Building <select name="building"></select></label>
-                    <label class="rt-floor-field">Floor <select name="floor"></select></label>
-                    <label class="rt-floor-field">Available Classroom <select name="room" required></select></label>
+                    <label>Floor <select name="floor"></select></label>
+                    <label>Available Classroom <select name="room" required></select></label>
                 </div>
                 <p class="rt-room-filter-status" data-rt-room-filter-status role="status" hidden></p>
             </fieldset>
-            <label class="cm-stacked-field" data-rt-headcount>Highest class headcount
-                <input type="number" name="student_count" min="1" max="99999" step="1">
-            </label>
-            <label class="cm-stacked-field">Transfer reason
-                <select name="reason" required><option value="">Choose a reason</option>
-                    {% for reason in running_transfer_reasons %}<option>{{ reason }}</option>{% endfor %}
-                </select>
-            </label>
+            <div class="cm-fields rt-transfer-reason-fields">
+                <label data-rt-headcount>Highest class headcount
+                    <input type="number" name="student_count" min="1" max="99999" step="1">
+                </label>
+                <label>Transfer reason
+                    <select name="reason" required><option value="">Choose a reason</option>
+                        {% for reason in running_transfer_reasons %}<option>{{ reason }}</option>{% endfor %}
+                    </select>
+                </label>
+            </div>
             <label class="cm-stacked-field">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>
             <p data-rt-error role="alert" hidden></p>
+            <details class="rt-conflict-details" data-rt-conflict-details hidden>
+                <summary>View conflict details</summary>
+                <p></p>
+            </details>
         </div>
         <footer class="cm-dialog-footer cm-selection-actions cm-form-actions">
             <button type="button" data-rt-back>Back</button>
-            <button type="button" data-rt-cancel>Cancel</button>
-            <button type="submit" class="cm-primary rt-submit" disabled>Transfer Now</button>
+            <button type="submit" class="cm-primary rt-submit" disabled>
+                <span class="rt-spinner" data-rt-submit-loader aria-hidden="true" hidden></span>
+                <span>Transfer Now</span>
+            </button>
+            <span class="rt-submit-status" data-rt-submit-status role="status"></span>
         </footer>
     </form>
     <div class="rt-availability-loading" data-rt-loading role="status" hidden>
@@ -79,12 +108,17 @@
             <span data-rt-progress-destination></span>
         </div>
     </div>
-    <span class="rt-progress-check" data-rt-progress-check hidden aria-hidden="true">✓</span>
+    <span class="rt-progress-check" data-rt-progress-check hidden aria-hidden="true"><i class="bx bx-check"></i></span>
     <h2 id="rt-progress-title" data-rt-progress-title></h2>
+    <ol class="rt-progress-timeline" data-rt-progress-timeline aria-label="Transfer progress" hidden>
+        <li>Updating Timetable</li>
+        <li>Finalizing Transfer</li>
+        <li>Complete</li>
+    </ol>
     <p data-rt-progress-message role="status"></p>
     <div class="rt-progress-receipt" data-rt-progress-receipt hidden>
         <div class="rt-progress-room">
-            <strong data-rt-success-room></strong>
+            <strong><i class="bx bx-buildings" aria-hidden="true"></i> <span data-rt-success-room></span></strong>
             <span data-rt-success-location></span>
         </div>
         <ul data-rt-success-schedule aria-label="Transferred class schedule"></ul>
