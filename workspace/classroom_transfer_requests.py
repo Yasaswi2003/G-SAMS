@@ -11,7 +11,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import class_utilization as cu
-from .booking_workflow import lock_bookings
+from .booking_workflow import lock_bookings, role
 from .classroom_transfer import availability, local_now, location_label, read_occurrence, transfer_access
 from .holidays import closures_on
 from .models import ClassroomTransfer, ClassroomTransferRequest
@@ -460,6 +460,7 @@ def request_action(request):
             record.save()
             if action in ('confirm', 'edit'):
                 reason = data['other'] if data['reason'] == 'Other' else data['reason']
+                actor_role = role(request.user)
                 ClassroomTransfer.objects.bulk_create([
                     ClassroomTransfer(
                         request=record, occurrence_key=row['occurrence_key'], master_timetable_id=row['id'],
@@ -468,10 +469,16 @@ def request_action(request):
                         subject_name=row['subject_name'], original_room_key=row['room_key'],
                         destination_room_key=destination['key'], original_location=location_label(catalog[1][row['room_key']]),
                         destination_location=destination['label'], purpose=reason,
-                        transferred_by=request.user,
+                        transferred_by=request.user, transferred_by_role=actor_role,
                         transferred_by_label=request.user.get_full_name() or request.user.get_username(),
                     ) for row, day, start, end in periods
                 ])
+                if action == 'confirm':
+                    from .classroom_email import transfer_email
+                    from .room_transfer_history import session
+
+                    transfer_email(f'group:{record.pk}', request.user, reason,
+                                   [session(item) for item in record.occurrences.all()])
         return JsonResponse({
             'id': record.pk, 'status': record.status, 'reference': f'RT-{record.pk:06d}',
             **response,

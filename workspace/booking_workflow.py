@@ -6,19 +6,29 @@ from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.http import JsonResponse
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from usermanagement.models import UserGroups
-from .models import ClassroomBooking as Booking, ClassroomBookingHistory as History, ClassroomBookingLock, ClassroomBookingChangeRequest as ChangeRequest
+from .models import ClassroomBooking as Booking, ClassroomBookingHistory as History, ClassroomBookingLock
 
-DIRECT_BOOKING_SOURCES = {"ADMIN": "admin_direct", "HOI": "hoi_direct", "HOD": "hod_direct"}
+DIRECT_BOOKING_SOURCES = {"ADMIN": "admin_direct", "HOI": "hoi_direct", "HOD": "hod_direct", "DOI": "doi_direct"}
+CLASSROOM_OPERATOR_ROLES = frozenset(('ADMIN', 'DOI'))
+CAMPUS_ALIASES = {'VIZAG': 'VSP', 'VISAKHAPATNAM': 'VSP', 'HYDERABAD': 'HYD',
+                  'BENGALURU': 'BLR', 'BANGALORE': 'BLR'}
+
+
+def campus_key(value):
+    campus = str(value or '').strip().upper()
+    return CAMPUS_ALIASES.get(campus, campus)
 
 
 def can_book_directly(user, active_role):
-    return active_role == "ADMIN" or (
-        active_role in DIRECT_BOOKING_SOURCES and bool((user.campus or "").strip())
-    )
+    return active_role == "DOI"
+
+
+def can_request_booking(user, active_role):
+    return active_role in ('ADMIN', 'DOI', 'HOD')
 
 
 class BookingConflict(ValueError):
@@ -30,7 +40,7 @@ class BookingConflict(ValueError):
         self.start = booking.from_time.strftime('%H:%M')
         self.end = booking.to_time.strftime('%H:%M')
         super().__init__(
-            'Classroom unavailable! An existing ' + booking.get_status_display() +
+            'Classroom unavailable! An existing ' + booking.management_status_label +
             ' request overlaps from ' + booking.from_time.strftime('%I:%M %p') +
             ' to ' + booking.to_time.strftime('%I:%M %p') +
             '. Please select another time slot or classroom.')
@@ -55,18 +65,14 @@ def role(user):
 def visible(user, active_role=None):
     r = active_role or role(user)
     qs = Booking.objects.filter(is_active=True).select_related('booked_by', 'reviewed_by', 'confirmed_by', 'admin_decided_by').prefetch_related('history__performed_by','change_requests__reviewed_by')
-    if r == 'ADMIN':
+    if r in ('ADMIN', 'DOI', 'HOI'):
         return qs
     if r == 'HOD' and user.campus:
         campus = user.campus.strip()
-        scope = Q(booking_source__in=DIRECT_BOOKING_SOURCES.values(), campus_code__iexact=campus)
+        scope = Q(booking_source__in=DIRECT_BOOKING_SOURCES.values(), campus_code__iexact=campus) | Q(booked_by=user)
         if user.dept_code:
             scope |= Q(requester_department__iexact=user.dept_code.strip(), requester_campus__iexact=campus)
         return qs.filter(scope)
-    if r == 'HOI' and user.campus:
-        return qs.filter(requester_campus__iexact=user.campus.strip())
-    if r == 'TEACHER':
-        return qs.filter(Q(booked_by=user) | Q(booking_source__in=DIRECT_BOOKING_SOURCES.values(), campus_code__iexact=user.campus or '__unassigned__'))
     return qs.none()
 
 
@@ -99,7 +105,7 @@ def slot(data, existing=None, reserve_pending=True, *, allowed_campus=None):
         room = matches[0] if len(matches) == 1 else None
     if room is None:
         raise ValueError('Select a valid active classroom.')
-    if allowed_campus is not None and cu._normalise(room["campus"]) != cu._normalise(allowed_campus):
+    if allowed_campus is not None and campus_key(room["campus"]) != campus_key(allowed_campus):
         raise PermissionDenied("You can only book classrooms on your assigned campus.")
     for field, expected in [('campus', room['campus']), ('building', room['building_key'])]:
         if data.get(field) and cu._normalise(data[field]) != cu._normalise(expected):
@@ -125,7 +131,10 @@ def slot(data, existing=None, reserve_pending=True, *, allowed_campus=None):
     holidays = closures_on(day, room['campus'])
     if holidays:
         raise ValueError('This campus is closed for ' + ', '.join(item['name'] for item in holidays) + '. Choose a working date.')
-    from .classroom_maintenance import maintenance_blocks
+    from .classroom_maintenance import local_now, maintenance_blocks
+    now = local_now()
+    if (day, end) <= (now.date(), now.time()):
+        raise ValueError('Choose a booking period that has not ended.')
     if maintenance_blocks(room['key'], day, start, end):
         raise ValueError('Classroom unavailable! This classroom is under maintenance during the selected time.')
     closing_hour = 22 if existing and (existing.status == 'changes_requested' or existing.to_time > datetime.strptime('16:00','%H:%M').time()) else 16
@@ -154,7 +163,7 @@ def slot(data, existing=None, reserve_pending=True, *, allowed_campus=None):
                 alias[1] for alias, keys in aliases.items() if room['key'] in keys}
         if matching and row['weekday'] == cu.DAYS[day.weekday()] and row['start_minutes'] < cu._minutes(end) and row['end_minutes'] > cu._minutes(start):
             raise ValueError('Classroom unavailable! A scheduled class occupies ' + _clock(row['start_minutes']) + ' to ' + _clock(row['end_minutes']) + '. Please select another time slot or classroom.')
-    conflicts = Booking.objects.filter(is_active=True, status__in=['pending', 'hod_approved', 'confirmed'] if reserve_pending else ['confirmed'], booking_date=day,
+    conflicts = Booking.objects.filter(is_active=True, status__in=['pending', 'hod_approved', 'confirmed'] if reserve_pending else ['hod_approved', 'confirmed'], booking_date=day,
         campus_code__iexact=room['campus'], room_code__iexact=room['room_code'],
         from_time__lt=end, to_time__gt=start).filter(Q(room_key=room['key']) | Q(building_name__iexact=room['building']) | Q(building_name__iexact=room['building_code']))
     if existing:
@@ -184,30 +193,42 @@ def apply_slot(booking, values):
 @require_POST
 def book_classroom(request):
     r = role(request.user)
-    if not can_book_directly(request.user, r):
-        return JsonResponse({'error': 'Only Admin, HOI and HOD can create classroom bookings. HOI and HOD must have an assigned campus.'}, status=403)
+    if not can_request_booking(request.user, r):
+        return JsonResponse({'error': 'Your role cannot create classroom bookings.'}, status=403)
     purpose = request.POST.get('purpose', '').strip()
     if not purpose:
         return JsonResponse({'error': 'Booking purpose is required.'}, status=400)
     try:
+        faculty_id = request.POST.get('faculty_id', '').strip()
+        faculty = {}
+        if faculty_id:
+            from .classroom_transfer import faculty_details
+
+            faculty = faculty_details(faculty_id)
+            if r == 'HOD' and (not request.user.dept_code or
+                    faculty['department_code'].strip().casefold() != request.user.dept_code.strip().casefold()):
+                raise PermissionDenied('Select a faculty member in your department.')
         with transaction.atomic():
             lock_bookings()
-            values = slot(request.POST, allowed_campus=None if r == 'ADMIN' else request.user.campus)
+            direct = can_book_directly(request.user, r)
+            values = slot(request.POST, reserve_pending=False)
             booking = Booking(booked_by=request.user, purpose=purpose,
                 title=request.POST.get('subject_name', '').strip()[:150] or purpose[:150],
                 subject_code=request.POST.get('subject_code', '').strip()[:50],
                 subject_name=request.POST.get('subject_name', '').strip()[:150],
                 details=request.POST.get('details', '').strip(),
-                teacher_name=request.user.get_full_name() or request.user.username,
-                teacher_id=request.user.username, teacher_email=request.user.email,
-                requester_department=request.user.dept_code or '', requester_campus=(request.user.campus or '').strip() or values[0]['campus'],
-                status='confirmed', booking_source=DIRECT_BOOKING_SOURCES[r])
+                teacher_name=faculty.get('name') or request.user.get_full_name() or request.user.username,
+                teacher_id=faculty.get('id') or request.user.emp_id or request.user.username,
+                teacher_email=faculty.get('email') if faculty else request.user.email,
+                requester_department=(faculty.get('department_code') if faculty else request.user.dept_code) or '',
+                requester_campus=(request.user.campus or '').strip() or values[0]['campus'],
+                status='confirmed' if direct else 'pending',
+                booking_source=DIRECT_BOOKING_SOURCES[r] if direct else 'hod_request')
             apply_slot(booking, values)
-            booking.confirmed_by, booking.confirmed_at = request.user, timezone.now()
-            if r == 'ADMIN':
-                booking.admin_decided_by, booking.admin_decided_at = request.user, timezone.now()
+            if direct:
+                booking.confirmed_by, booking.confirmed_at = request.user, timezone.now()
             booking.save()
-            audit(booking, request.user, r, 'Confirmed', comments=purpose)
+            audit(booking, request.user, r, 'Confirmed' if direct else 'Submitted', comments=purpose)
     except PermissionDenied as exc:
         return JsonResponse({'error': str(exc)}, status=403)
     except BookingConflict as exc:
@@ -217,7 +238,7 @@ def book_classroom(request):
     except DatabaseError:
         return JsonResponse({'error': 'Booking data could not be verified or is busy. Please retry.'}, status=503)
     return JsonResponse({
-        'message': booking.get_status_display(), 'booking_id': booking.pk, 'status': booking.status,
+        'message': booking.management_status_label, 'booking_id': booking.pk, 'status': booking.status,
         'booking': {**booking_snapshot(booking), 'title': booking.title},
     }, status=201)
 
@@ -226,17 +247,10 @@ def book_classroom(request):
 @require_GET
 def availability(request):
     r = role(request.user)
-    direct = can_book_directly(request.user, r)
-    if not direct and not (r == 'TEACHER' and request.GET.get('booking_id')):
+    if not can_request_booking(request.user, r):
         return JsonResponse({'error': 'Permission denied.'}, status=403)
     try:
-        existing = None
-        if request.GET.get('booking_id'):
-            booking_id = request.GET['booking_id']
-            existing = visible(request.user).filter(pk=int(booking_id)).first() if booking_id.isdigit() else None
-            if existing is None or existing.booked_by_id != request.user.pk or existing.booking_source != 'teacher_request':
-                return JsonResponse({'error': 'You can only check edits to your own faculty request.'}, status=403)
-        room, day, start, end, _ = slot(request.GET, existing, allowed_campus=request.user.campus if direct and r != 'ADMIN' else None)
+        room, day, start, end, _ = slot(request.GET, reserve_pending=False)
         return JsonResponse({'available': True, 'capacity': room['capacity'], 'message': 'Available. Availability is checked again on submission and confirmation.'})
     except PermissionDenied as exc:
         return JsonResponse({'error': str(exc)}, status=403)
@@ -272,135 +286,79 @@ def reset_reviews(booking):
 @login_required
 @require_POST
 def review_classroom_booking(request):
-    r=role(request.user)
-    if r not in ('TEACHER','HOD','ADMIN'):
-        return JsonResponse({'error':'Your role cannot modify booking requests.'},status=403)
-    action=request.POST.get('action','')
-    faculty_actions={'edit','withdraw','request_amendment','request_cancellation'}
-    allowed=faculty_actions if r=='TEACHER' else ({'approve','reject','request_changes'} if r=='HOD' else {'approve','confirm','reject','request_changes','approve_change','reject_change'})
+    active_role = role(request.user)
+    if active_role not in ('ADMIN', 'DOI', 'HOD'):
+        return JsonResponse({'error': 'Your role cannot review classroom requests.'}, status=403)
+    action = request.POST.get('action', '')
+    allowed = {'approve', 'reject', 'request_changes'}
+    if active_role in ('ADMIN', 'DOI'):
+        allowed.update({'confirm', 'withdraw'})
     if action not in allowed:
-        return JsonResponse({'error':'This action is not permitted for your active role.'},status=403)
-    comment=request.POST.get('comment','').strip()
-    if action in {'withdraw','request_amendment','request_cancellation','reject','request_changes','reject_change'} and not comment:
-        return JsonResponse({'error':'A reason or comment is required.'},status=400)
+        return JsonResponse({'error': 'This action is not permitted.'}, status=403)
+    comment = request.POST.get('comment', '').strip()
+    if action in ('reject', 'request_changes', 'withdraw') and not comment:
+        return JsonResponse({'error': 'A reason or comment is required.'}, status=400)
+    booking_id = request.POST.get('booking_id', '')
+    if not booking_id.isdigit():
+        return JsonResponse({'error': 'Booking not found.'}, status=404)
     try:
         with transaction.atomic():
             lock_bookings()
-            booking_id=request.POST.get('booking_id','')
-            if not str(booking_id).isdigit():
-                return JsonResponse({'error':'Booking not found.'},status=404)
-            booking=visible(request.user,r).filter(pk=int(booking_id)).first()
+            booking = visible(request.user, active_role).filter(pk=booking_id).first()
             if booking is None:
-                return JsonResponse({'error':'This booking is no longer available within your access. Refresh the requests list.'},status=404)
-            if request.POST.get('expected_revision') and request.POST['expected_revision'] != booking.modified_at.isoformat():
-                return JsonResponse({'error':'This request changed after you opened it. Refresh the list before reviewing.'},status=409)
-            if r=='HOD' and booking.booked_by_id==request.user.pk:
-                return JsonResponse({'error':'You cannot review your own request.'},status=403)
-            revision_token=request.POST.get('revision_token')
-            if revision_token:
-                from .booking_revisions import load_draft, RevisionError
-                try:
-                    draft,_=load_draft(request,revision_token,booking=booking)
-                except RevisionError as error:
-                    return error.response()
-                if action!='edit':
-                    return JsonResponse({'error':'This revision can only resubmit the original request.'},status=400)
-            previous=booking.status
-            before=booking_snapshot(booking)
-            if r=='TEACHER':
-                if booking.booked_by_id!=request.user.pk or booking.booking_source!='teacher_request':
-                    return JsonResponse({'error':'You can only manage your own faculty booking requests.'},status=403)
-                if action in ('edit','withdraw'):
-                    if booking.status in ('hod_rejected','admin_rejected'):
-                        raise ValueError('Rejected requests are closed. Create a new booking request if you still need a classroom.')
-                    if not booking.faculty_can_edit:raise ValueError('This request cannot be edited or withdrawn directly. Confirmed bookings require an amendment or cancellation request.')
-                    if action=='withdraw':
-                        booking.status='withdrawn';booking.withdrawal_reason=comment
-                        booking.withdrawn_by=request.user;booking.withdrawn_at=timezone.now()
-                        event='Withdrawn'
-                    else:
-                        purpose=request.POST.get('purpose','').strip()
-                        if not purpose:raise ValueError('Booking purpose is required.')
-                        values=slot(request.POST,booking)
-                        faculty_conflict(request.user,values,booking.pk)
-                        apply_slot(booking,values);booking.purpose=purpose
-                        booking.details=request.POST.get('details',booking.details).strip()
-                        booking.status='pending';reset_reviews(booking)
-                        event='Edited' if previous=='pending' else 'Resubmitted'
-                        comment=(comment+'\n' if comment else '')+json.dumps({'before':before,'after':booking_snapshot(booking)})
-                    booking.save()
-                    audit(booking,request.user,r,event,previous,comment)
-                else:
-                    if previous!='confirmed':raise ValueError('Only confirmed bookings can request an amendment or cancellation.')
-                    if booking.change_requests.filter(status='pending').exists():raise ValueError('A change request is already awaiting Admin review.')
-                    proposal={}
-                    if action=='request_amendment':
-                        purpose=request.POST.get('purpose','').strip()
-                        if not purpose:raise ValueError('Booking purpose is required.')
-                        values=slot(request.POST,booking)
-                        faculty_conflict(request.user,values,booking.pk)
-                        room,day,start,end,semester=values
-                        proposal={'room_key':room['key'],'campus':room['campus'],'building':room['building_key'],'building_name':room['building'],'room_name':room['room_name'],'booking_date':str(day),'from_time':start.strftime('%H:%M'),'to_time':end.strftime('%H:%M'),'duration_hours':(end.hour*60+end.minute-start.hour*60-start.minute)//60,'purpose':purpose}
-                    change=ChangeRequest.objects.create(booking=booking,kind='amendment' if action=='request_amendment' else 'cancellation',proposed_values=proposal,original_values=before,booking_revision=booking.modified_at.isoformat(),reason=comment,requested_by=request.user)
-                    details=comment
-                    if proposal:details+='\n'+json.dumps({'proposal':proposal})
-                    audit(booking,request.user,r,'Amendment Requested' if change.kind=='amendment' else 'Cancellation Requested',previous,details)
-            elif action in ('approve_change','reject_change'):
-                change=get_object_or_404(booking.change_requests,pk=request.POST.get('change_request_id'),status='pending')
-                if previous!='confirmed':raise ValueError('The original confirmed booking is no longer eligible.')
-                if action=='approve_change':
-                    if change.booking_revision!=booking.modified_at.isoformat():raise ValueError('The original booking has changed. Reject this stale request and ask the faculty to submit a new proposal.')
-                    if change.kind=='amendment':
-                        values=slot(change.proposed_values,booking)
-                        faculty_conflict(booking.booked_by,values,booking.pk)
-                        apply_slot(booking,values);booking.purpose=change.proposed_values['purpose']
-                        booking.confirmed_by=request.user;booking.confirmed_at=timezone.now()
-                    else:booking.status='cancelled'
-                    change.status='approved'
-                    booking.admin_comment=comment;booking.admin_decided_by=request.user;booking.admin_decided_at=timezone.now()
-                    booking.save()
-                else:
-                    change.status='rejected'
-                    booking.admin_comment=comment;booking.admin_decided_by=request.user;booking.admin_decided_at=timezone.now()
-                    booking.save(update_fields=['admin_comment','admin_decided_by','admin_decided_at','modified_at'])
-                change.reviewed_by=request.user;change.reviewed_at=timezone.now();change.review_comment=comment;change.save()
-                event=change.kind.title()+(' Approved' if action=='approve_change' else ' Rejected')
-                audit(booking,request.user,r,event,previous,comment+'\n'+json.dumps({'before':before,'after':booking_snapshot(booking)}))
-            elif action=='request_changes':
-                if not booking.can_request_changes:raise ValueError('Changes can only be requested before final confirmation of a faculty request.')
-                booking.status='changes_requested'
-                if r=='HOD':booking.review_comment=comment;booking.reviewed_by=request.user;booking.reviewed_at=timezone.now()
-                else:booking.admin_comment=comment;booking.admin_decided_by=request.user;booking.admin_decided_at=timezone.now()
-                booking.save();audit(booking,request.user,r,'Changes Requested',previous,comment)
+                return JsonResponse({'error': 'Booking not found within your access.'}, status=404)
+            revision = request.POST.get('expected_revision')
+            if revision and revision != booking.modified_at.isoformat():
+                return JsonResponse({'error': 'This request changed. Refresh the list and try again.'}, status=409)
+            if active_role == 'HOD' and booking.booked_by_id == request.user.pk:
+                return JsonResponse({'error': 'You cannot review your own request.'}, status=403)
+            now = timezone.now()
+            previous = booking.status
+            if action in ('approve', 'confirm'):
+                if previous not in ('pending', 'hod_approved'):
+                    return JsonResponse({'error': 'Only pending requests can be approved.'}, status=409)
+                apply_slot(booking, slot({}, booking, reserve_pending=False))
+                booking.status = 'confirmed'
+                booking.confirmed_by, booking.confirmed_at = request.user, now
+                event = 'Approved' if action == 'approve' else 'Confirmed'
+            elif action == 'reject':
+                if previous != 'pending':
+                    return JsonResponse({'error': 'Only pending requests can be rejected.'}, status=409)
+                booking.status = 'hod_rejected' if active_role == 'HOD' or booking.booking_source == 'hod_request' and active_role == 'DOI' else 'admin_rejected'
+                event = 'Rejected'
+            elif action == 'request_changes':
+                if previous != 'pending':
+                    return JsonResponse({'error': 'Changes can only be requested for pending bookings.'}, status=409)
+                booking.status = 'changes_requested'
+                event = 'Changes Requested'
             else:
-                # Either authorized reviewer can finish a pending decision. The
-                # write mutex above makes a second conflicting decision fail.
-                legacy_confirmation = r=='ADMIN' and action=='confirm' and previous=='hod_approved'
-                if previous!='pending' and not legacy_confirmation:
-                    raise ValueError('This request already has a decision. Refresh the list; faculty must resubmit returned requests before another review.')
-                approving = action in ('approve','confirm')
-                if approving:
-                    apply_slot(booking,slot({},booking))
-                    booking.status='confirmed';booking.confirmed_by=request.user;booking.confirmed_at=timezone.now()
-                else:booking.status='hod_rejected' if r=='HOD' else 'admin_rejected'
-                if r=='HOD':
-                    booking.reviewed_by=request.user;booking.reviewed_at=timezone.now();booking.review_comment=comment
-                else:
-                    booking.admin_comment=comment;booking.admin_decided_by=request.user;booking.admin_decided_at=timezone.now()
-                booking.save();audit(booking,request.user,r,('Approved' if r=='HOD' or action=='approve' else 'Confirmed') if approving else 'Rejected',previous,comment)
+                if previous not in ('pending', 'hod_approved', 'confirmed'):
+                    return JsonResponse({'error': 'This booking can no longer be withdrawn.'}, status=409)
+                booking.status = 'withdrawn'
+                booking.withdrawal_reason = comment
+                booking.withdrawn_by = request.user
+                booking.withdrawn_at = now
+                event = 'Withdrawn'
+            if active_role == 'HOD' or active_role == 'DOI' and booking.booking_source == 'hod_request':
+                booking.reviewed_by, booking.reviewed_at, booking.review_comment = request.user, now, comment
+            else:
+                booking.admin_decided_by, booking.admin_decided_at, booking.admin_comment = request.user, now, comment
+            booking.save()
+            history = audit(booking, request.user, active_role, event, previous, comment)
+            from .classroom_email import queue_email
+
+            queue_email(f'booking:{history.pk}', 'booking', booking.booked_by.email,
+                        'Classroom Booking Decision - Class Utilization',
+                        f'Request #{booking.pk}: {booking.management_status_label}\n'
+                        f'{booking.building_name} / {booking.room_code} on {booking.booking_date} '
+                        f'from {booking.from_time} to {booking.to_time}.\n{comment}')
     except BookingConflict as error:
         return error.response()
     except (ValueError,TypeError) as error:
         return JsonResponse({'error':str(error), **({'code':'slot_unavailable'} if str(error).startswith(('Classroom unavailable!','This campus is closed for ','You already have an overlapping classroom')) else {})},status=400)
     except DatabaseError:
         return JsonResponse({'error':'Booking data is busy or unavailable. Please retry.'},status=503)
-    if request.POST.get('revision_token') and action=='edit':
-        from .booking_revisions import discard_draft
-        discard_draft(request,request.POST['revision_token'])
-    message='Your request has been sent to Admin; the original confirmed booking remains active.' if action in ('request_amendment','request_cancellation') else booking.get_status_display()
-    if r=='HOD' and action=='approve':
-        message='Approved by HOD. The booking is confirmed.'
-    return JsonResponse({'message':message,'status':booking.status,'booking_id':booking.pk})
+    return JsonResponse({'message': booking.management_status_label, 'status': booking.status, 'booking_id': booking.pk})
 
 
 @login_required
@@ -408,13 +366,9 @@ def review_classroom_booking(request):
 def classroom_requests(request):
     from .class_utilization import _campus_filter_options, _load_room_catalog
     r = role(request.user)
-    revision_token = request.GET.get('revision')
-    if revision_token:
-        from .booking_revisions import load_draft, RevisionError
-        try:
-            load_draft(request,revision_token)
-        except RevisionError as error:
-            return error.response()
+    if r not in ('ADMIN', 'DOI', 'HOD', 'HOI'):
+        raise PermissionDenied
+    revision_token = None
     qs = visible(request.user, r).order_by('-created_at')
     campus_codes = list(qs.order_by().values_list('campus_code', flat=True).distinct())
     if request.GET.get('booking_id'):
@@ -433,7 +387,7 @@ def classroom_requests(request):
     from django.db.models import Count
     counts = dict(qs.order_by().values('status').annotate(total=Count('pk')).values_list('status', 'total'))
     groups = [('all', 'All Requests', tuple(value for value, label in Booking.STATUS_CHOICES)),
-              ('pending', 'Pending Approval', ('pending',)),
+              ('pending', 'Pending DOI Approval', ('pending',)),
               ('changes_requested', 'Changes Requested', ('changes_requested',)),
               ('approved', 'Approved', ('hod_approved', 'confirmed')),
               ('rejected', 'Rejected', ('hod_rejected', 'admin_rejected')),
@@ -467,7 +421,7 @@ def classroom_requests(request):
     campuses = _campus_filter_options(catalog_rooms, campus_codes, request.GET.get('campus', ''))
     assigned_hods = {}
     assignments = UserGroups.objects.filter(group__name='HOD', is_block=False,
-                                           user__is_active=True).select_related('user')
+                                           is_active=True, user__is_active=True).select_related('user')
     for assignment in assignments:
         hod = assignment.user
         scope = ((hod.campus or '').strip().casefold(), (hod.dept_code or '').strip().casefold())
@@ -499,23 +453,7 @@ def booking_updates(request):
 @login_required
 @require_GET
 def faculty_edit_data(request):
-    if role(request.user)!='TEACHER':return JsonResponse({'error':'Only faculty can edit their own requests.'},status=403)
-    booking_id=request.GET.get('booking_id','')
-    if not booking_id.isdigit():return JsonResponse({'error':'Booking not found.'},status=404)
-    booking=get_object_or_404(Booking.objects.prefetch_related('history__performed_by'),pk=int(booking_id),booked_by=request.user,booking_source='teacher_request',is_active=True)
-    if not booking.faculty_can_edit and booking.status!='confirmed':return JsonResponse({'error':'This booking is view only.'},status=403)
-    try:
-        payload=edit_payload(booking)
-        if booking.status=='changes_requested':
-            from .booking_revisions import latest_draft
-            token,draft=latest_draft(request,booking)
-            if draft:
-                payload.update(initial=draft['fields'],revision_token=token,selection=draft.get('selection'))
-        response=JsonResponse(payload)
-        response['Cache-Control']='no-store'
-        return response
-    except DatabaseError:
-        return JsonResponse({'error':'Room master is unavailable.'},status=503)
+    return JsonResponse({'error': 'Faculty booking edits are disabled.'}, status=403)
 
 
 def edit_payload(booking):

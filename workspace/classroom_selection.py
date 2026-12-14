@@ -73,7 +73,7 @@ def selection_context(request, rooms, schedules, filters, today, *, partially_bo
                                      if day != today or window.end > now.time())
     held = list(ClassroomBooking.objects.filter(is_active=True,booking_date=today,
         from_time__lte=now.time().replace(tzinfo=None),to_time__gt=now.time().replace(tzinfo=None),
-        status__in=['pending','hod_approved','confirmed']).values('room_key','campus_code','building_name','room_code','status')) if rooms_by_floor else []
+        status__in=['pending','hod_approved','confirmed']).exclude(status='pending', booking_source='hod_request').values('room_key','campus_code','building_name','room_code','status')) if rooms_by_floor else []
     weekday = today.strftime('%A')
     occupied_now = {row['room_key'] for row in schedules
                     if row['weekday'] == weekday and row['start_minutes'] <= minute < row['end_minutes']} if rooms_by_floor else set()

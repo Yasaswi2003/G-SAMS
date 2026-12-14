@@ -1,6 +1,8 @@
 {% load static %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.5/dist/sweetalert2.min.css">
 <dialog id="cm-planner" class="cm-dialog" aria-labelledby="cm-title"
         data-schedule-url="{% url 'schedule_classroom_maintenance' %}"
+        data-transfer-url="{% url 'class_utilization' %}"
         data-reason-url="{% url 'classroom_maintenance_reason' %}">
     <header class="cm-dialog-head"><h2 id="cm-title">Maintenance Details</h2><button type="button" id="cm-edit-close" aria-label="Close Edit Maintenance" hidden>×</button></header>
     <form id="cm-form">
@@ -91,4 +93,4 @@
         </footer>
     </form>
 </dialog>
-<script defer src="{% static 'js/classroom_maintenance.js' %}?v=selection-46"></script>
+<script defer src="{% static 'js/classroom_maintenance.js' %}?v=selection-49"></script>

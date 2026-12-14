@@ -3,8 +3,8 @@
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=20">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=management-48">
+<link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=22">
 <link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -12,7 +12,6 @@
 <main class="classroom-design cu-page cm-manage cu-history-page">
     <header class="cm-manage-hero cu-transfer-history-header">
         <h1>Transfer History</h1>
-        <a class="cu-button cu-button-primary" href="{% url 'class_utilization' %}">Back to Class Utilization</a>
     </header>
     <section class="cm-manage-card" aria-label="Completed room transfers">
         <form class="cm-filters" method="get">
@@ -27,8 +26,14 @@
                 <option value="ADMIN"{% if filters.role == 'ADMIN' %} selected{% endif %}>Admin</option>
                 <option value="DOI"{% if filters.role == 'DOI' %} selected{% endif %}>DOI</option>
             </select></label>
-            <button class="cm-primary" type="submit">Filter transfers</button>
+            <div class="cm-filter-actions">
+                <button class="cm-primary" type="submit">Filter transfers</button>
+                <a class="cm-clear" href="{% url 'room_transfer_history' %}">Clear</a>
+            </div>
         </form>
+        <nav class="cm-status-tabs cu-transfer-status-tabs" aria-label="Filter transfers by status">
+            {% for item in transfer_summary %}<a href="{{ item.url }}" class="cm-status-tab cm-tab-{{ item.key }}{% if item.active %} is-active{% endif %}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }} <span>{{ item.count }}</span></a>{% endfor %}
+        </nav>
         <form id="transfer-history-csrf" hidden>{% csrf_token %}</form>
         {% for transfer in records %}
         <details class="cm-manage-card cu-transfer-history-entry" id="{{ transfer.id }}"{% if transfer.expanded %} open{% endif %} data-transfer-entry>
@@ -42,7 +47,7 @@
                 </span>
                 <span class="cu-history-meta">
                     For {{ transfer.first_day|date:'d M Y' }}{% if transfer.first_day != transfer.last_day %} – {{ transfer.last_day|date:'d M Y' }}{% endif %}
-                    &middot; <strong>{{ transfer.sessions|length }} period{{ transfer.sessions|length|pluralize }}</strong> ({{ transfer.active_count }} active)
+                    &middot; <strong>{{ transfer.sessions|length }} period{{ transfer.sessions|length|pluralize }}</strong> ({{ transfer.active_count }} active{% if transfer.expired_count %}, {{ transfer.expired_count }} expired{% endif %})
                     {% if transfer.actor %}&middot; by {{ transfer.actor }}{% endif %}
                     &middot; {{ transfer.at|date:'d M Y, H:i' }}
                 </span>
@@ -62,7 +67,7 @@
                 </p>{% endif %}
                 <ul class="cu-history-periods" aria-label="Transferred periods">
                     {% for period in transfer.sessions %}
-                    <li{% if period.withdrawn %} class="cu-history-withdrawn"{% endif %}>
+                    <li{% if period.withdrawn %} class="cu-history-withdrawn"{% elif period.session_expired %} class="cu-history-expired"{% endif %}>
                         <div class="cu-history-time">
                             {% if period.date_changed %}<small>{{ period.day|date:'d M Y' }} → {{ period.new_day|date:'d M Y' }}</small>
                             {% elif transfer.first_day != transfer.last_day %}<small>{{ period.day|date:'d M Y' }}</small>{% endif %}
@@ -77,7 +82,8 @@
                         <div class="cu-history-actions">
                             <a data-transfer-view href="{{ period.view }}">View</a>
                             {% if period.withdraw_url %}<button type="button" data-withdraw-transfer="{{ period.withdraw_url }}">Withdraw</button>
-                            {% elif period.withdrawn %}<small title="Restored to original room{% if period.withdrawn_by %} · Withdrawn by {{ period.withdrawn_by }}{% endif %}{% if period.withdrawn_at %} · {{ period.withdrawn_at|date:'d M Y, H:i' }}{% endif %}">Withdrawn</small>{% endif %}
+                            {% elif period.withdrawn %}<small title="Restored to original room{% if period.withdrawn_by %} · Withdrawn by {{ period.withdrawn_by }}{% endif %}{% if period.withdrawn_at %} · {{ period.withdrawn_at|date:'d M Y, H:i' }}{% endif %}">Withdrawn</small>
+                            {% elif period.session_expired %}<small class="cu-session-expired">Session expired</small>{% endif %}
                         </div>
                     </li>
                     {% endfor %}
@@ -88,11 +94,14 @@
             </div>
         </details>
         {% empty %}<p>No transfers match these filters.</p>{% endfor %}
-        {% if records.has_other_pages %}<nav aria-label="Transfer history pages">
-            {% if records.has_previous %}<a href="?{{ page_query }}&amp;page={{ records.previous_page_number }}">Previous</a>{% endif %}
-            <span>Page {{ records.number }} of {{ records.paginator.num_pages }}</span>
-            {% if records.has_next %}<a href="?{{ page_query }}&amp;page={{ records.next_page_number }}">Next</a>{% endif %}
-        </nav>{% endif %}
+        <nav class="cm-pagination cu-transfer-pagination" aria-label="Transfer history pages">
+            <span>Showing {% if records.paginator.count %}{{ records.start_index }} to {{ records.end_index }} of {% endif %}{{ records.paginator.count }} transfers</span>
+            <div>
+                {% if records.has_previous %}<a href="?{{ page_query }}&amp;page={{ records.previous_page_number }}">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+                <span>Page {{ records.number }} of {{ records.paginator.num_pages }}</span>
+                {% if records.has_next %}<a href="?{{ page_query }}&amp;page={{ records.next_page_number }}">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+            </div>
+        </nav>
     </section>
 </main>
 <script defer src="{% static 'js/room_transfer_history.js' %}?v=11"></script>

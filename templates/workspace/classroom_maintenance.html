@@ -2,15 +2,14 @@
 {% load static %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=management-45">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=management-49">
 <link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
 {% endblock %}
 {% block late_typography %}{% endblock %}
 {% block body %}
 <main class="classroom-design cm-manage">
     <div class="cm-manage-hero">
-        <div><h1>Manage Classroom Maintenance</h1><p>Manage classroom maintenance schedules across all campuses.</p></div>
-        <a class="cm-primary" href="{% url 'class_utilization' %}">Select a classroom to schedule maintenance</a>
+        <div><h1>Manage Classroom Maintenance</h1></div>
     </div>
     <section class="cm-manage-card" aria-labelledby="cm-schedules-title">
     <h2 id="cm-schedules-title">All Maintenance Schedules</h2>
@@ -29,11 +28,10 @@
         {% for item in maintenance_summary %}<a href="{{ item.url }}" class="cm-status-tab cm-tab-{{ item.key }}{% if item.active %} is-active{% endif %}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }} <span>{{ item.count }}</span></a>{% endfor %}
     </nav>
     <div class="cm-table-wrap"><table class="cm-table">
-        <thead><tr><th>Rq ID</th><th>Campus / Building</th><th>Location</th><th>Date and time</th><th>Reasons</th><th>Expected completion</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Campus / Building</th><th>Location</th><th>Date and time</th><th>Reasons</th><th>Expected completion</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>
         {% for record in page %}
         <tr>
-            <td>{{ record.pk }}</td>
             <td>{{ record.campus }} / {{ record.building_name }}</td>
             <td>
                 {% if record.scope == 'building' %}Entire building
@@ -72,17 +70,32 @@
             <td>{{ record.reasons|join:', ' }}</td><td>{{ record.expected_completion|date:'d M Y H:i'|default:'—' }}</td>
             <td><span class="cm-status cm-status-{{ record.display_status|lower }}">{{ record.display_status }}</span></td>
             <td class="cm-actions">
-                <button type="button" data-cm-view="{{ record.pk }}">View</button>
-                {% if record.state == 'open' %}
-                <button type="button" data-cm-edit="{{ record.pk }}">Edit</button>
-                <button type="button" data-cm-finish="complete" data-url="{% url 'finish_classroom_maintenance' record.pk %}">End</button>
+                <div class="cm-action-buttons">
+                    <button type="button" data-cm-view="{{ record.pk }}">View</button>
+                    {% if can_manage_maintenance and record.state == 'open' %}
+                    <button type="button" data-cm-edit="{{ record.pk }}">Edit</button>
+                    <button type="button" data-cm-finish="complete" data-url="{% url 'finish_classroom_maintenance' record.pk %}">End</button>
+                    {% endif %}
+                </div>
+                {% if record.affected_classes %}
+                <details>
+                    <summary>Affected classes</summary>
+                    <ul>{% for period in record.affected_classes %}<li>{{ period.date }} {{ period.start }}?{{ period.end }} &middot; {{ period.faculty }} ({{ period.faculty_id }}) &middot; {{ period.subject_code }} {{ period.subject }} &middot; {{ period.room }}</li>{% endfor %}</ul>
+                </details>
                 {% endif %}
             </td>
         </tr>
-        {% empty %}<tr><td colspan="8">No maintenance schedules match these filters.</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="7">No maintenance schedules match these filters.</td></tr>{% endfor %}
         </tbody>
     </table></div>
-    {% if page.has_other_pages %}<nav class="cm-pagination" aria-label="Maintenance pages">{% if page.has_previous %}<a href="?{{ filter_query }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}<span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?{{ filter_query }}&page={{ page.next_page_number }}">Next</a>{% endif %}</nav>{% endif %}
+    <nav class="cm-pagination" aria-label="Maintenance pages">
+        <span>Showing {% if page.paginator.count %}{{ page.start_index }} to {{ page.end_index }} of {% endif %}{{ page.paginator.count }} schedules</span>
+        <div>
+            {% if page.has_previous %}<a href="?{{ filter_query }}&amp;page={{ page.previous_page_number }}">Previous</a>{% else %}<span aria-disabled="true">Previous</span>{% endif %}
+            <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+            {% if page.has_next %}<a href="?{{ filter_query }}&amp;page={{ page.next_page_number }}">Next</a>{% else %}<span aria-disabled="true">Next</span>{% endif %}
+        </div>
+    </nav>
     </section>
     {{ records|json_script:"cm-records" }}
     {{ rooms|json_script:"cm-room-options" }}

@@ -31,12 +31,12 @@ class RevisionError(ValueError):
 
 def owned_booking(request, booking_id):
     from .booking_workflow import role
-    if role(request.user) != 'TEACHER':
-        raise RevisionError('Only the faculty owner can revise this request.',403)
+    if role(request.user) != 'HOD':
+        raise RevisionError('Only the HOD owner can revise this request.',403)
     if not str(booking_id).isdigit():
         raise RevisionError('Booking not found.',404)
     booking = ClassroomBooking.objects.filter(pk=int(booking_id), booked_by=request.user,
-        booking_source='teacher_request',is_active=True).prefetch_related('history__performed_by').first()
+        booking_source='hod_request',is_active=True).prefetch_related('history__performed_by').first()
     if booking is None:
         raise RevisionError('Booking not found.',404)
     if booking.status != 'changes_requested':
@@ -46,8 +46,8 @@ def owned_booking(request, booking_id):
 
 def load_draft(request, token, booking=None):
     from .booking_workflow import role
-    if role(request.user) != 'TEACHER':
-        raise RevisionError('Only the faculty owner can use this revision.',403)
+    if role(request.user) != 'HOD':
+        raise RevisionError('Only the HOD owner can use this revision.',403)
     draft = request.session.get(SESSION_KEY, {}).get(token)
     if not draft or draft.get('user_id') != request.user.pk:
         raise RevisionError('Revision not found. Open Respond & Resubmit from your own request.',404)

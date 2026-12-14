@@ -12,7 +12,7 @@
       reload();
     }
   });
-  const maintenanceAlert = options => Swal.fire({
+  const maintenanceAlert = (options, alerts = Swal) => alerts.fire({
     ...options,
     customClass: {
       ...options.customClass,
@@ -21,6 +21,110 @@
     },
   });
   let current, selections, onCancel, saving = false, editReview;
+  let maintenancePending = false;
+
+  function maintenanceScene(ready) {
+    const scene = node('div');
+    scene.className = ready ? 'cm-maintenance-scene is-ready' : 'cm-maintenance-scene';
+    scene.setAttribute('aria-hidden', 'true');
+    scene.innerHTML = `
+      <svg viewBox="0 0 400 158" xmlns="http://www.w3.org/2000/svg">
+        <path d="M17 143H382" fill="none" stroke="#75bd97" stroke-width="3" stroke-linecap="round" stroke-dasharray="1 9"/>
+        <path d="M258 53h115v88H258z" fill="#268454"/>
+        <path d="m248 54 67-37 67 37z" fill="#116039" stroke="#116039" stroke-width="4" stroke-linejoin="round"/>
+        <g class="cm-scene-windows" fill="#94cdae">
+          <path d="M269 65h22v15h-22z M305 65h22v15h-22z M341 65h22v15h-22z
+                   M269 89h22v15h-22z M305 89h22v15h-22z M341 89h22v15h-22z"/>
+        </g>
+        <path d="M303 141v-22a13 13 0 0 1 26 0v22" fill="#104c30"/>
+        <circle cx="323" cy="129" r="1.5" fill="#c1efd3"/>
+        <path d="M254 141h123" stroke="#104c30" stroke-width="4" stroke-linecap="round"/>
+        <g class="cm-scene-badge">
+          <circle cx="371" cy="43" r="18" fill="#d9f8e5" stroke="#268454" stroke-width="2"/>
+          <g class="cm-scene-gear" fill="none" stroke="#116039" stroke-width="3" stroke-linecap="round">
+            <circle cx="371" cy="43" r="7"/>
+            <path d="M371 32v4m0 14v4m-11-11h4m14 0h4m-19-8 3 3m10 10 3 3m0-16-3 3m-10 10-3 3"/>
+          </g>
+        </g>
+        <g class="cm-scene-walk"><g class="cm-scene-step">
+          <g class="cm-scene-robot" stroke="#155637" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M40 122h10v15H38v-4m22-11h10v15H58v-4" fill="#278458"/>
+            <rect x="40" y="104" width="29" height="20" rx="5" fill="#79c593"/>
+            <rect x="38" y="84" width="33" height="22" rx="7" fill="#cdf0d8"/>
+            <path d="M37 88v-3a18 18 0 0 1 36 0v3m-39 0h42m-21-19v8" fill="#68be87"/>
+            <path d="M47 95v2m14-2v2m-8 4h3m-3 12h4" fill="none"/>
+            <path d="m39 108-9 6v5m39-12 9 4 7-7" fill="none"/>
+            <path d="m81 109 9-12m-2-4 1 6 6-1 3-5-5 2-2-4z" fill="#268454"/>
+            <path d="M21 123v-4h10v4" fill="none"/>
+            <rect x="16" y="123" width="21" height="14" rx="2" fill="#268454"/>
+            <path d="M17 128h19" stroke="#b8eac9"/>
+          </g>
+        </g></g>
+        <path class="cm-scene-sparks" d="M234 86l2-5m3 8 5-4m-4 9h6" fill="none"
+              stroke="#31be64" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>`;
+    const robotUrl = dialog.dataset.robotUrl;
+    if (robotUrl) {
+      const robot = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+      robot.setAttribute('x', '16');
+      robot.setAttribute('y', '65');
+      robot.setAttribute('width', '82');
+      robot.setAttribute('height', '75');
+      robot.classList.add('cm-scene-robot-image');
+      robot.addEventListener('load', () => scene.querySelector('.cm-scene-robot').style.display = 'none');
+      robot.setAttribute('href', robotUrl);
+      scene.querySelector('.cm-scene-step').append(robot);
+    }
+    return scene;
+  }
+
+  function maintenanceResultTitle(scope, review) {
+    if (scope === 'building') return `${review.building} is now under maintenance`;
+    if (scope === 'floor' && review.floor && review.floor !== '__unrecorded__') {
+      return `Floor ${review.floor} of ${review.building} is now under maintenance`;
+    }
+    if (review.room_codes.length === 1) return `Room ${review.room_codes[0]} is now under maintenance`;
+    return `${review.room_codes.length} classrooms are now under maintenance`;
+  }
+
+  async function runMaintenance(work, {review = false, successTitle = 'Maintenance scheduled'} = {}) {
+    if (maintenancePending) return;
+    maintenancePending = true;
+    const popup = {
+      target: dialog.open ? dialog : document.body,
+      width: 460,
+      confirmButtonColor: '#0e6251',
+      returnFocus: false,
+      customClass: {popup: 'cm-maintenance-popup'},
+    };
+    try {
+      maintenanceAlert({
+        ...popup, title: 'Working on maintenance<span class="cm-working-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>',
+        html: maintenanceScene(false), showConfirmButton: false, allowOutsideClick: false, allowEscapeKey: false,
+      });
+      const result = await work();
+      if (review) Swal.close();
+      else {
+        const drawer = window.frameElement?.closest('#cuTimetableModal');
+        const parentAlerts = drawer?.open ? drawer.ownerDocument.defaultView?.Swal : null;
+        const scene = maintenanceScene(true);
+        if (parentAlerts) Swal.close();
+        await maintenanceAlert({
+          ...popup, target: parentAlerts ? drawer : popup.target, titleText: successTitle,
+          html: parentAlerts ? drawer.ownerDocument.importNode(scene, true) : scene, confirmButtonText: 'OK',
+          allowOutsideClick: false,
+        }, parentAlerts || Swal);
+      }
+      return result;
+    } catch (problem) {
+      await maintenanceAlert({
+        ...popup, icon: 'error', titleText: 'Maintenance failed',
+        text: problem.message || 'The maintenance request could not be saved.', confirmButtonText: 'OK',
+      });
+    } finally {
+      maintenancePending = false;
+    }
+  }
 
   async function requestWithTimeout(url,options) {
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
@@ -227,6 +331,7 @@
       const row=node('div');row.className='cm-day-row';
       for(const [property,label,type] of [['date','Date','date'],['start','From','time'],['end','To','time']]){
         const wrapper=node('label',label),input=node('input');input.type=type;input.required=true;input.value=entry[property];
+        if (type === 'time' && entry[property].includes('.')) input.step = '0.001';
         input.addEventListener('change',()=>{entry[property]=input.value;refreshEditedWindows();});
         wrapper.append(input);row.append(wrapper);
       }
@@ -668,19 +773,16 @@
   });
   $('cm-confirm-edit').addEventListener('click',async()=>{
     if(saving||!editReview)return;
-    const {payload,token,acknowledgement,blocking}=editReview;
+    const {payload,token,acknowledgement,blocking,successTitle}=editReview;
     if(blocking&&!acknowledgement.checked)return;
     error();setSaving(true,'Saving changes…');
-    try{
-      await send(dialog.dataset.scheduleUrl,{...payload,action:'save',token,acknowledge_overlaps:acknowledgement.checked},true);
-    }catch(problem){
-      error(problem.message);setSaving(false);return;
-    }
+    const saved=await runMaintenance(()=>send(dialog.dataset.scheduleUrl,{
+      ...payload,action:'save',token,acknowledge_overlaps:acknowledgement.checked,
+    },true),{successTitle});
     setSaving(false);
+    if(!saved)return;
     dialog.close();
     updates?.postMessage({type:'saved'});
-    await maintenanceAlert({icon:'success',title:payload.extend_until?'Maintenance extended':'Maintenance changes saved',
-      text:payload.extend_until?dateTimeLabel(payload.extend_until):undefined,showConfirmButton:false,timer:900});
     reload();
   });
   form.addEventListener('invalid',event=>{
@@ -746,12 +848,10 @@
       expected_completion:expected,starts_at:record?.recurrence?undefined:start,
       recurrence:Boolean(record?.recurrence),start_date:data.get('start_date'),end_date:data.get('end_date'),
       selections:sortSelections(windows)};
-    const submit=form.querySelector('[type="submit"]');
-    if(record)setSaving(true,'Checking maintenance schedule…');
-    else submit.disabled=true;
+    setSaving(true,'Checking maintenance schedule…');
     try{
-      const review=await send(dialog.dataset.scheduleUrl,payload,Boolean(record));
-      if(!dialog.open||current!==operation)return;
+      const review=await runMaintenance(()=>send(dialog.dataset.scheduleUrl,payload,true),{review:true});
+      if(!review||!dialog.open||current!==operation)return;
       const content=node('div');
       const heading=node(record?'h3':'p',record?'Review Changes':'Place the selected location under maintenance?');
       content.append(heading,rows([
@@ -784,13 +884,34 @@
         const message=canAcknowledge?'This maintenance overlaps existing classes or approved bookings. Their reservations will stay in place.':review.blocking?'Resolve other overlapping classes or approved bookings before submitting.':'The listed bookings will retain their current status.';
         content.append(node('p',message),expandable('View affected classes and bookings ('+review.affected.length+')',affectedTable(review.affected)));
       }
+      if (review.transfer_room && !payload.recurrence && start && expected) {
+        const move = node('button', 'Open Room Transfer to resolve conflicts');
+        move.type = 'button';
+        move.className = 'cm-primary';
+        move.addEventListener('click', () => {
+          const url = new URL(dialog.dataset.transferUrl, location.origin);
+          url.search = new URLSearchParams({room: review.transfer_room, date: start.slice(0, 10), transfer: 'running',
+            timetable_popup: '1', maintenance_transfer: '1'});
+          window.top.sessionStorage.setItem('gsams-maintenance-transfer', JSON.stringify({
+            room: review.transfer_room, campus: review.transfer_room.split('|')[0],
+            location: review.campus + ' · ' + review.building + ' · ' + review.room_codes.join(', '),
+            start_date: start.slice(0, 10), start_time: start.slice(11, 16),
+            end_date: expected.slice(0, 10), end_time: expected.slice(11, 16),
+            description: payload.description || '',
+            schedule: {selections: payload.selections, reasons: payload.reasons, duration: payload.duration},
+          }));
+          window.top.location.assign(url);
+        });
+        content.append(move);
+      }
       if(canAcknowledge){
         const label=node('label');label.className='cm-overlap-acknowledgement';
         label.append(acknowledgement,document.createTextNode('I acknowledge the overlaps and want to submit this maintenance.'));
         content.append(label);
       }
       if(record){
-        editReview={payload,token:review.token,acknowledgement,blocking:review.blocking};
+        editReview={payload,token:review.token,acknowledgement,blocking:review.blocking,
+          successTitle:maintenanceResultTitle(target.scope,review)};
         if(!canAcknowledge&&review.blocking)content.append(node('p','Resolve the overlapping classes or bookings before saving.'));
         acknowledgement.addEventListener('change',()=>{
           $('cm-confirm-edit').disabled=!acknowledgement.checked;
@@ -814,24 +935,27 @@
           const button=Swal.getConfirmButton();button.disabled=true;
           if(canAcknowledge)acknowledgement.addEventListener('change',()=>{button.disabled=!acknowledgement.checked;});
         },
-        confirmButtonColor:'#007367',showLoaderOnConfirm:true,allowOutsideClick:()=>!Swal.isLoading(),allowEscapeKey:()=>!Swal.isLoading(),
-        preConfirm:async()=>{
-          if(review.blocking&&!(canAcknowledge&&acknowledgement.checked))return false;
-          try{return await send(dialog.dataset.scheduleUrl,{...payload,action:'save',token:review.token,acknowledge_overlaps:acknowledgement.checked});}
-          catch(problem){Swal.showValidationMessage(problem.message);return false;}
-        }});
+        confirmButtonColor:'#007367',
+        preConfirm:()=>!review.blocking||(canAcknowledge&&acknowledgement.checked),
+      });
       if(result.isConfirmed){
-        operation.clearDraft?.();
-        updates?.postMessage({type:'saved'});
-        await maintenanceAlert({icon:'success',title:'Maintenance saved',showConfirmButton:false,timer:900});
-        reload();
-      }else if(current===operation&&!dialog.open){
+        const saved=await runMaintenance(()=>send(dialog.dataset.scheduleUrl,{
+          ...payload,action:'save',token:review.token,acknowledge_overlaps:acknowledgement.checked,
+        },true),{successTitle:maintenanceResultTitle(target.scope,review)});
+        if(saved){
+          operation.clearDraft?.();
+          updates?.postMessage({type:'saved'});
+          reload();
+          return;
+        }
+      }
+      if(current===operation&&!dialog.open){
         dialog.showModal();
       }
     }catch(problem){
       if(current===operation&&dialog.open)error(problem.message);
     }
-    finally{if(record)setSaving(false);else submit.disabled=false;}
+    finally{setSaving(false);}
   });
   function chooseReason(name) {
     if(![...fields.reason.options].some(option=>option.value===name))fields.reason.add(new Option(name,name));

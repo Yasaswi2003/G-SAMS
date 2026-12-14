@@ -167,6 +167,11 @@
 }
 
 .cm-manage .cu-transfer-history-header { position: static; background: transparent; }
+.home-section:has(.cu-history-page) > header {
+    position: sticky;
+    top: 0;
+    background: #007367;
+}
 .cm-manage .cu-transfer-history-entry {
     margin-block: 10px;
     padding: 0;
@@ -206,6 +211,7 @@
 }
 .cu-history-pill:is([data-status="active"], [data-status="partly-active"]),
 .cu-history-time > strong { color: var(--primary, var(--design-teal)); }
+.cu-history-pill[data-status="session-expired"] { background:#fff0cb; color:#89620f; }
 .cu-history-meta { display: block; margin-top: 6px; color: var(--muted-foreground, var(--design-muted)); font-size: 12px; }
 .cu-history-room small,
 .cu-history-periods small,
@@ -238,6 +244,8 @@
 .cu-history-periods > li + li { border-top: 1px solid var(--border, var(--design-line)); }
 .cu-history-periods > .cu-history-withdrawn { opacity: .55; }
 .cu-history-withdrawn:focus-within { opacity: 1; }
+.cu-history-periods > .cu-history-expired { background:#fffbf1; }
+.cu-session-expired { padding:3px 7px; border-radius:999px; background:#fff0cb; color:#89620f!important; font-weight:600; white-space:nowrap; }
 .cu-history-time, .cu-history-class { display: grid; min-width: 0; gap: 2px; }
 .cu-history-time { font-variant-numeric: tabular-nums; }
 .cu-history-time, .cu-history-class { font-size: 11px; line-height: 1.55; }

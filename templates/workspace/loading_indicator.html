@@ -1,10 +1,90 @@
 {% load static %}
-<link rel="stylesheet" href="{% static 'user/css/booking_loading.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'user/css/booking_loading.css' %}?v=9">
 <div id="booking-loading" popover="manual" hidden>
     <span class="booking-loading-mark" aria-hidden="true">
         <span class="booking-loading-ring"></span>
         <span class="booking-loading-letter">G</span>
+        <svg class="booking-loading-gear booking-loading-gear-small" viewBox="0 0 200 200" focusable="false">
+            <g id="booking-loading-gear-art">
+                <line x1="84" y1="28" x2="149" y2="156" stroke-width="11" stroke-linecap="round" stroke="#00453e"/>
+                <line x1="33" y1="68.5" x2="70" y2="86" stroke-width="8" stroke-linecap="round" stroke="#00453e"/>
+                <path d="M122.0 132.2L126.5 133.1L126.3 135.1L121.7 135.1L120.9 137.8L124.8 140.2L123.9 142.0L119.7 140.4L118.0 142.8L120.9 146.3L119.4 147.7L115.9 144.8L113.6 146.4L115.1 150.7L113.2 151.5L110.9 147.6L108.2 148.3L108.1 152.8L106.0 153.0L105.3 148.5L102.4 148.2L100.8 152.5L98.8 151.9L99.7 147.4L97.1 146.2L94.1 149.6L92.4 148.4L94.7 144.5L92.7 142.4L88.7 144.7L87.6 143.0L91.1 140.1L89.9 137.4L85.4 138.2L84.9 136.2L89.2 134.7L89.0 131.8L84.5 130.9L84.7 128.9L89.3 128.9L90.1 126.2L86.2 123.8L87.1 122.0L91.3 123.6L93.0 121.2L90.1 117.7L91.6 116.3L95.1 119.2L97.4 117.6L95.9 113.3L97.8 112.5L100.1 116.4L102.8 115.7L102.9 111.2L105.0 111.0L105.7 115.5L108.6 115.8L110.2 111.5L112.2 112.1L111.3 116.6L113.9 117.8L116.9 114.4L118.6 115.6L116.3 119.5L118.3 121.6L122.3 119.3L123.4 121.0L119.9 123.9L121.1 126.6L125.6 125.8L126.1 127.8L121.8 129.3Z" fill-rule="evenodd" fill="#00453e"/>
+                <path d="M156.9 73.3L160.8 74.6L160.3 76.9L156.3 76.6L154.9 79.7L157.8 82.5L156.4 84.4L152.9 82.3L150.3 84.5L151.7 88.3L149.6 89.4L147.3 86.0L144.0 86.9L143.7 90.9L141.3 91.0L140.7 86.9L137.4 86.3L135.3 89.8L133.1 88.8L134.3 84.9L131.7 82.9L128.2 85.1L126.7 83.3L129.5 80.3L128.0 77.3L123.9 77.8L123.3 75.5L127.1 74.0L127.1 70.7L123.2 69.4L123.7 67.1L127.7 67.4L129.1 64.3L126.2 61.5L127.6 59.6L131.1 61.7L133.7 59.5L132.3 55.7L134.4 54.6L136.7 58.0L140.0 57.1L140.3 53.1L142.7 53.0L143.3 57.1L146.6 57.7L148.7 54.2L150.9 55.2L149.7 59.1L152.3 61.1L155.8 58.9L157.3 60.7L154.5 63.7L156.0 66.7L160.1 66.2L160.7 68.5L156.9 70.0ZM151.5 72.0a9.5 9.5 0 1 0 -19.0 0a9.5 9.5 0 1 0 19.0 0Z" fill-rule="evenodd" fill="#00453e"/>
+                <path d="M188.9 96.5L197.0 97.9L197.0 102.1L188.9 103.5L188.4 110.5L196.1 113.1L195.4 117.3L187.3 117.4L185.7 124.2L192.9 127.9L191.6 132.0L183.5 130.8L180.8 137.3L187.4 142.1L185.4 145.9L177.7 143.5L174.0 149.4L179.7 155.3L177.2 158.7L169.9 155.1L165.4 160.4L170.1 167.1L167.1 170.1L160.4 165.4L155.1 169.9L158.7 177.2L155.3 179.7L149.4 174.0L143.5 177.7L145.9 185.4L142.1 187.4L137.3 180.8L130.8 183.5L132.0 191.6L127.9 192.9L124.2 185.7L117.4 187.3L117.3 195.4L113.1 196.1L110.5 188.4L103.5 188.9L102.1 197.0L97.9 197.0L96.5 188.9L89.5 188.4L86.9 196.1L82.7 195.4L82.6 187.3L75.8 185.7L72.1 192.9L68.0 191.6L69.2 183.5L62.7 180.8L57.9 187.4L54.1 185.4L56.5 177.7L50.6 174.0L44.7 179.7L41.3 177.2L44.9 169.9L39.6 165.4L32.9 170.1L29.9 167.1L34.6 160.4L30.1 155.1L22.8 158.7L20.3 155.3L26.0 149.4L22.3 143.5L14.6 145.9L12.6 142.1L19.2 137.3L16.5 130.8L8.4 132.0L7.1 127.9L14.3 124.2L12.7 117.4L4.6 117.3L3.9 113.1L11.6 110.5L11.1 103.5L3.0 102.1L3.0 97.9L11.1 96.5L11.6 89.5L3.9 86.9L4.6 82.7L12.7 82.6L14.3 75.8L7.1 72.1L8.4 68.0L16.5 69.2L19.2 62.7L12.6 57.9L14.6 54.1L22.3 56.5L26.0 50.6L20.3 44.7L22.8 41.3L30.1 44.9L34.6 39.6L29.9 32.9L32.9 29.9L39.6 34.6L44.9 30.1L41.3 22.8L44.7 20.3L50.6 26.0L56.5 22.3L54.1 14.6L57.9 12.6L62.7 19.2L69.2 16.5L68.0 8.4L72.1 7.1L75.8 14.3L82.6 12.7L82.7 4.6L86.9 3.9L89.5 11.6L96.5 11.1L97.9 3.0L102.1 3.0L103.5 11.1L110.5 11.6L113.1 3.9L117.3 4.6L117.4 12.7L124.2 14.3L127.9 7.1L132.0 8.4L130.8 16.5L137.3 19.2L142.1 12.6L145.9 14.6L143.5 22.3L149.4 26.0L155.3 20.3L158.7 22.8L155.1 30.1L160.4 34.6L167.1 29.9L170.1 32.9L165.4 39.6L169.9 44.9L177.2 41.3L179.7 44.7L174.0 50.6L177.7 56.5L185.4 54.1L187.4 57.9L180.8 62.7L183.5 69.2L191.6 68.0L192.9 72.1L185.7 75.8L187.3 82.6L195.4 82.7L196.1 86.9L188.4 89.5ZM177.0 100.0a77 77 0 1 0 -154 0a77 77 0 1 0 154 0Z" fill-rule="evenodd" fill="#007367"/>
+                <circle cx="100" cy="100" r="82.5" fill="none" stroke-width="1.6" stroke="#00453e"/>
+                <circle cx="84" cy="28" r="6.5" fill="#2f9c8d" stroke="#fff" stroke-width="2" paint-order="stroke" stroke-linejoin="round"/>
+                <circle cx="149" cy="156" r="6.5" fill="#2f9c8d" stroke="#fff" stroke-width="2" paint-order="stroke" stroke-linejoin="round"/>
+                <circle cx="33" cy="68.5" r="6.5" fill="#2f9c8d" stroke="#fff" stroke-width="2" paint-order="stroke" stroke-linejoin="round"/>
+                <path d="M163.0 100.8L167.9 102.0L167.6 104.3L162.5 103.9L161.4 106.9L165.6 109.8L164.4 111.8L159.8 109.6L157.7 111.9L160.4 116.2L158.5 117.6L155.2 113.7L152.3 115.1L153.2 120.1L150.9 120.6L149.3 115.8L146.2 116.0L145.0 120.9L142.7 120.6L143.1 115.5L140.1 114.4L137.2 118.6L135.2 117.4L137.4 112.8L135.1 110.7L130.8 113.4L129.4 111.5L133.3 108.2L131.9 105.3L126.9 106.2L126.4 103.9L131.2 102.3L131.0 99.2L126.1 98.0L126.4 95.7L131.5 96.1L132.6 93.1L128.4 90.2L129.6 88.2L134.2 90.4L136.3 88.1L133.6 83.8L135.5 82.4L138.8 86.3L141.7 84.9L140.8 79.9L143.1 79.4L144.7 84.2L147.8 84.0L149.0 79.1L151.3 79.4L150.9 84.5L153.9 85.6L156.8 81.4L158.8 82.6L156.6 87.2L158.9 89.3L163.2 86.6L164.6 88.5L160.7 91.8L162.1 94.7L167.1 93.8L167.6 96.1L162.8 97.7Z" fill-rule="evenodd" fill="#007367" stroke="#fff" stroke-width="2" paint-order="stroke" stroke-linejoin="round"/>
+                <circle cx="147" cy="100" r="5.5" fill="#2f9c8d"/>
+                <path d="M68.3 146.0L72.5 147.7L71.8 149.9L67.4 148.9L65.9 151.5L68.9 154.9L67.4 156.6L63.8 153.7L61.3 155.4L62.6 159.8L60.5 160.6L58.5 156.5L55.5 157.0L54.8 161.5L52.5 161.3L52.5 156.8L49.6 155.9L47.0 159.6L45.0 158.5L47.0 154.4L44.8 152.3L40.8 154.5L39.5 152.7L43.1 149.8L42.0 147.0L37.4 147.3L37.1 145.0L41.5 144.0L41.7 141.0L37.5 139.3L38.2 137.1L42.6 138.1L44.1 135.5L41.1 132.1L42.6 130.4L46.2 133.3L48.7 131.6L47.4 127.2L49.5 126.4L51.5 130.5L54.5 130.0L55.2 125.5L57.5 125.7L57.5 130.2L60.4 131.1L63.0 127.4L65.0 128.5L63.0 132.6L65.2 134.7L69.2 132.5L70.5 134.3L66.9 137.2L68.0 140.0L72.6 139.7L72.9 142.0L68.5 143.0Z" fill-rule="evenodd" fill="#007367" stroke="#fff" stroke-width="2" paint-order="stroke" stroke-linejoin="round"/>
+                <circle cx="55" cy="143.5" r="8" fill="#2f9c8d"/>
+                <path d="M124.0 96.4L129.0 97.0L129.0 99.0L124.0 99.6L123.7 102.7L128.5 104.2L128.1 106.2L123.1 105.8L122.2 108.8L126.7 111.1L126.0 113.0L121.1 111.7L119.7 114.5L123.7 117.7L122.6 119.4L118.0 117.2L116.2 119.7L119.5 123.5L118.1 125.0L114.0 122.0L111.7 124.2L114.3 128.5L112.7 129.7L109.2 126.0L106.5 127.7L108.3 132.4L106.5 133.3L103.7 129.1L100.8 130.2L101.6 135.2L99.7 135.8L97.8 131.1L94.7 131.7L94.6 136.7L92.6 136.9L91.6 132.0L88.4 132.0L87.4 136.9L85.4 136.7L85.3 131.7L82.2 131.1L80.3 135.8L78.4 135.2L79.2 130.2L76.3 129.1L73.5 133.3L71.7 132.4L73.5 127.7L70.8 126.0L67.3 129.7L65.7 128.5L68.3 124.2L66.0 122.0L61.9 125.0L60.5 123.5L63.8 119.7L62.0 117.2L57.4 119.4L56.3 117.7L60.3 114.5L58.9 111.7L54.0 113.0L53.3 111.1L57.8 108.8L56.9 105.8L51.9 106.2L51.5 104.2L56.3 102.7L56.0 99.6L51.0 99.0L51.0 97.0L56.0 96.4L56.3 93.3L51.5 91.8L51.9 89.8L56.9 90.2L57.8 87.2L53.3 84.9L54.0 83.0L58.9 84.3L60.3 81.5L56.3 78.3L57.4 76.6L62.0 78.8L63.8 76.3L60.5 72.5L61.9 71.0L66.0 74.0L68.3 71.8L65.7 67.5L67.3 66.3L70.8 70.0L73.5 68.3L71.7 63.6L73.5 62.7L76.3 66.9L79.2 65.8L78.4 60.8L80.3 60.2L82.2 64.9L85.3 64.3L85.4 59.3L87.4 59.1L88.4 64.0L91.6 64.0L92.6 59.1L94.6 59.3L94.7 64.3L97.8 64.9L99.7 60.2L101.6 60.8L100.8 65.8L103.7 66.9L106.5 62.7L108.3 63.6L106.5 68.3L109.2 70.0L112.7 66.3L114.3 67.5L111.7 71.8L114.0 74.0L118.1 71.0L119.5 72.5L116.2 76.3L118.0 78.8L122.6 76.6L123.7 78.3L119.7 81.5L121.1 84.3L126.0 83.0L126.7 84.9L122.2 87.2L123.1 90.2L128.1 89.8L128.5 91.8L123.7 93.3ZM104.9 120.5A27 27 0 0 1 75.1 120.5L84.6 107.6A11 11 0 0 0 95.4 107.6ZM67.5 112.9A27 27 0 0 1 67.5 83.1L80.4 92.6A11 11 0 0 0 80.4 103.4ZM75.1 75.5A27 27 0 0 1 104.9 75.5L95.4 88.4A11 11 0 0 0 84.6 88.4ZM112.5 83.1A27 27 0 0 1 112.5 112.9L99.6 103.4A11 11 0 0 0 99.6 92.6Z" fill-rule="evenodd" fill="#007367" stroke="#fff" stroke-width="2" paint-order="stroke" stroke-linejoin="round"/>
+                <circle cx="90" cy="98" r="8" fill="#2f9c8d"/>
+                <circle cx="90" cy="98" r="2.5" fill="#00453e"/>
+            </g>
+        </svg>
+        <svg class="booking-loading-gear" viewBox="0 0 200 200" focusable="false">
+            <use href="#booking-loading-gear-art"/>
+        </svg>
+        <svg class="booking-loading-building" viewBox="0 0 24 24" focusable="false">
+            <path fill="#007367" d="M5 3h10a1 1 0 0 1 1 1v6h3a1 1 0 0 1 1 1v10h1v1H3v-1h1V4a1 1 0 0 1 1-1z"/>
+            <g fill="#fff">
+                <rect x="6.5" y="5.5" width="2.5" height="2.5"/><rect x="11" y="5.5" width="2.5" height="2.5"/>
+                <rect x="6.5" y="10" width="2.5" height="2.5"/><rect x="11" y="10" width="2.5" height="2.5"/>
+                <rect x="6.5" y="14.5" width="2.5" height="2.5"/><rect x="11" y="14.5" width="2.5" height="2.5"/>
+                <rect x="16.5" y="12.5" width="2" height="2"/><rect x="16.5" y="16.5" width="2" height="2"/>
+                <rect x="8.75" y="18.5" width="2.5" height="2.5"/>
+            </g>
+        </svg>
     </span>
     <span class="booking-loading-status" role="status"></span>
 </div>
 <script src="{% static 'js/booking_loading.js' %}?v=8"></script>
+<script>
+    (() => {
+        const loader = document.getElementById('booking-loading');
+        const artwork = loader.querySelector('.booking-loading-mark');
+        let host;
+
+        new MutationObserver(() => {
+            const popup = document.querySelector('.cm-maintenance-popup');
+            const readyScene = popup?.querySelector('.cm-maintenance-scene.is-ready');
+            if (readyScene) {
+                // The result owns its artwork, so the booking loader can return to the page.
+                const illustration = artwork.cloneNode(true);
+                illustration.className = 'booking-maintenance-success';
+                illustration.querySelector('.booking-loading-ring').remove();
+                illustration.querySelector('.booking-loading-letter').remove();
+                illustration.querySelector('#booking-loading-gear-art').id = 'booking-maintenance-success-gear';
+                illustration.querySelector('use').setAttribute('href', '#booking-maintenance-success-gear');
+                const timeline = document.createElement('ol');
+                timeline.className = 'booking-maintenance-timeline';
+                timeline.setAttribute('aria-label', 'Maintenance progress');
+                for (const label of ['Review Schedule', 'Apply Maintenance', 'Under Maintenance']) {
+                    const step = document.createElement('li');
+                    step.textContent = label;
+                    timeline.append(step);
+                }
+                timeline.lastElementChild.setAttribute('aria-current', 'step');
+                readyScene.replaceWith(timeline);
+                popup.prepend(illustration);
+                popup.classList.add('booking-maintenance-result');
+            }
+
+            const mount = popup?.querySelector('.cm-working-dots') ? popup : null;
+            if (host?.parentElement === mount && mount) return;
+            if (host) {
+                if (loader.parentElement === host) document.body.append(loader);
+                host.remove();
+                host = undefined;
+            }
+            if (!mount || !loader.hidden || window.BookingLoading.isBusy()) return;
+
+            host = document.createElement('div');
+            host.className = 'cm-dialog booking-maintenance-loader-host';
+            host.append(loader);
+            mount.append(host);
+        }).observe(document.body, {childList: true, subtree: true});
+    })();
+</script>

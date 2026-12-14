@@ -32,6 +32,7 @@
     let validated;
     let validatedSelection;
     let validatedRoom;
+    let headcountValidationTimer;
     let requestPending = false;
     let saving = false;
     let rangeRows = [];
@@ -312,7 +313,8 @@
                 from_room: state.range?.room, ...extra,
             }),
             signal: action === 'save' ? undefined
-                : signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
+                : signal ? AbortSignal.any([signal, AbortSignal.timeout(action === 'maintenance_preview' ? 60000 : 30000)])
+                    : AbortSignal.timeout(30000),
         });
         let data;
         try { data = await response.json(); }
@@ -320,49 +322,139 @@
         if (!response.ok) {
             const error = new Error(data.error || 'Room Transfer could not be loaded.');
             error.validationIssues = data.validation_issues;
+            error.maintenanceErrors = data.maintenance_errors;
+            error.assignmentErrors = data.assignment_errors;
             throw error;
         }
         return data;
     }
 
     function options(select, placeholder, entries) {
-        select.replaceChildren(new Option(placeholder, ''), ...entries.map(([key, label]) => new Option(label, key)));
+        if (select.options.length === entries.length + 1
+            && select.options[0].value === '' && select.options[0].text === placeholder
+            && entries.every(([key, label, disabled = false], index) =>
+                select.options[index + 1].value === key && select.options[index + 1].text === label
+                && select.options[index + 1].disabled === disabled)) return;
+        select.replaceChildren(new Option(placeholder, ''), ...entries.map(([key, label, disabled = false]) => {
+            const option = new Option(label, key);
+            option.disabled = disabled;
+            return option;
+        }));
     }
 
-    function filterDestinations() {
-        if (!preview) return;
+    let defaultRooms = [];
+    const floorAvailability = new Map();
+    let buildingAvailability;
+    const availabilityLifetime = 15000;
+    const selectedDefault = () => defaultRooms.find(room => room.key === field('room').value);
+    const requiredDestinationFields = ['building', 'floor', 'room'];
+    let showDestinationErrors = false;
+
+    function updateDestinationErrors({shake = false} = {}) {
+        const invalid = [];
+        for (const name of requiredDestinationFields) {
+            const select = field(name);
+            const missing = !select.value || (name === 'room' && !selectedDefault());
+            const showError = showDestinationErrors && missing;
+            dialog.querySelector(`#rt-${name}-error`).hidden = !showError;
+            if (showError) {
+                select.setAttribute('aria-invalid', 'true');
+                invalid.push(select);
+            } else {
+                select.removeAttribute('aria-invalid');
+            }
+            if (shake || !showError) select.classList.remove('rt-field-shake');
+        }
+        if (shake && invalid.length) {
+            const first = invalid.find(select => !select.matches(':disabled'));
+            if (first) first.focus();
+            else invalid[0].scrollIntoView({block: 'nearest'});
+            void invalid[0].offsetWidth;
+            for (const select of invalid) select.classList.add('rt-field-shake');
+        }
+        return !invalid.length;
+    }
+
+    function roomOptionLabel(room, building, floor) {
+        return [
+            `Room ${room.code}${room.category ? ` (${room.category})` : ''}`,
+            building ? '' : room.building_label,
+            floor ? '' : `Floor ${room.floor}`,
+            room.capacity === null ? 'Capacity not recorded' : `Capacity ${room.capacity}`,
+        ].filter(Boolean).join(' · ');
+    }
+
+    function defaultCandidates() {
+        const inheriting = sourcePeriods.filter(period => !overrides.has(period.key));
+        const needed = Math.max(0, ...inheriting.map(period => headcount(period) || 0));
+        if (!preview.period_rooms || !Object.keys(preview.period_rooms).length || !inheriting.length) {
+            return {rooms: preview.rooms, needed};
+        }
+        const free = inheriting.map(period => new Map(
+            (preview.period_rooms[period.key] || []).map(room => [room.key, room]),
+        ));
+        return {rooms: [...free[0].values()].filter(room => free.every(rooms => rooms.has(room.key))), needed};
+    }
+
+    function capacityOptions(rooms, needed, building, floor) {
+        const group = room => room.capacity < needed ? 2 : room.capacity > needed + 10 ? 1 : 0;
+        return rooms.filter(room => room.capacity >= Math.max(1, needed - 10))
+            .sort((first, second) => group(first) - group(second) || first.capacity - second.capacity)
+            .map(room => {
+                const tooSmall = room.capacity < needed;
+                const label = roomOptionLabel(room, building, floor);
+                return [room.key, tooSmall ? `${label} · Too few seats` : label, tooSmall];
+            });
+    }
+
+    function filterDestinations(recheckOverrides = false) {
+        if (!preview) {
+            updateDestinationErrors();
+            return;
+        }
         const requestedBuilding = field('building').value;
         const floor = field('floor').value;
         const room = field('room').value;
         const count = field('student_count').valueAsNumber || 0;
+        const independent = !maintenanceMode();
         const available = preview.rooms.filter(item => item.capacity === null || item.capacity >= count);
         const availableBuildings = new Set(available.map(item => item.building));
-        const buildings = preview.buildings.filter(item => availableBuildings.has(item.key));
-        options(field('building'), 'All buildings', buildings.map(item => [item.key, item.label]));
-        const building = availableBuildings.has(requestedBuilding) ? requestedBuilding : '';
+        const buildings = independent ? preview.buildings : preview.buildings.filter(item => availableBuildings.has(item.key));
+        options(field('building'), 'Choose a building', buildings.map(item => [item.key, item.label]));
+        const building = buildings.some(item => item.key === requestedBuilding) ? requestedBuilding : '';
         field('building').value = building;
         const inBuilding = available.filter(item => !building || building === item.building);
-        const floors = [...new Set(inBuilding.map(item => item.floor))].sort();
-        options(field('floor'), 'All floors', floors.map(value => [value, value]));
+        const floors = !building ? [] : independent ? availableFloors(preview)
+            : [...new Set(inBuilding.map(item => item.floor))].sort();
+        options(field('floor'), building && !floors.length ? 'No available floors' : 'Choose a floor',
+            floors.map(value => [value, value]));
         const selectedFloor = floors.includes(floor) ? floor : '';
         field('floor').value = selectedFloor;
-        const matching = inBuilding.filter(item => !selectedFloor || item.floor === selectedFloor);
-        const placeholder = matching.length ? 'Choose a classroom' : 'No available classrooms';
-        options(field('room'), placeholder, matching.map(item => [item.key, [
-            `Room ${item.code}${item.category ? ` (${item.category})` : ''}`,
-            building ? '' : item.building_label,
-            field('floor').value ? '' : `Floor ${item.floor}`,
-            item.capacity === null ? 'Capacity not recorded' : `Capacity ${item.capacity}`,
-        ].filter(Boolean).join(' · ')]));
+        field('floor').disabled = !floors.length;
+        if (recheckOverrides && independent) {
+            for (const period of sourcePeriods) {
+                const override = overrides.get(period.key);
+                if (override && (!fitsSelectedScope(override)
+                    || !roomsForPeriod(preview, period).some(item => item.key === override.key))) {
+                    overrides.delete(period.key);
+                }
+            }
+        }
+        const {rooms, needed} = independent ? defaultCandidates() : {rooms: inBuilding, needed: count};
+        const onFloor = building && selectedFloor ? rooms
+            .filter(item => item.building === building && item.floor === selectedFloor) : [];
+        const matching = independent ? onFloor.filter(item => item.capacity >= needed) : onFloor;
+        defaultRooms = matching;
+        const placeholder = matching.length || !selectedFloor ? 'Choose a classroom' : 'No available classrooms';
+        const entries = independent ? capacityOptions(onFloor, needed, building, selectedFloor)
+            : matching.map(item => [item.key, roomOptionLabel(item, building, selectedFloor)]);
+        options(field('room'), placeholder, entries);
         field('room').disabled = !matching.length;
         if (matching.some(item => item.key === room)) field('room').value = room;
+        updateDestinationErrors();
         const status = dialog.querySelector('[data-rt-room-filter-status]');
-        if (matching.length) {
-            report('', status);
-            return;
-        }
-        const scope = selectedFloor ? `on Floor ${selectedFloor}` : building ? 'in this building' : 'on this campus';
-        report(`No available classrooms ${scope} for the selected periods.`, status);
+        report(building && !floors.length ? 'No floors have a classroom available for the selected periods.'
+            : !selectedFloor || matching.length ? '' : `No available classrooms on Floor ${selectedFloor} for the selected periods.`, status);
     }
 
     function availabilityError(error) {
@@ -371,6 +463,29 @@
 
     const formError = dialog.querySelector('[data-rt-error]');
     const conflictDetails = dialog.querySelector('[data-rt-conflict-details]');
+    const conflictActions = dialog.querySelector('[data-rt-conflict-actions]');
+
+    function offerSingleSource(result) {
+        if (maintenanceMode() || result.overlapping_sources.length < 2) return;
+        for (const key of result.overlapping_sources) {
+            const room = result.periods.find(period => period.room === key);
+            const keep = document.createElement('button');
+            keep.type = 'button';
+            keep.textContent = `Keep only Room ${room.code} periods`;
+            keep.title = room.location;
+            keep.addEventListener('click', async () => {
+                state.selected = state.selected.filter(period => period.room === key);
+                savedTimings = Object.fromEntries(state.selected.filter(period => savedTimings[period.key])
+                    .map(period => [period.key, savedTimings[period.key]]));
+                sourcePage = 0;
+                publish();
+                await loadDestinations(false, true);
+                field('room').focus();
+            });
+            conflictActions.append(keep);
+        }
+        conflictActions.hidden = false;
+    }
 
     function reportFormWarning(message = '', issues = {}) {
         const summaries = [];
@@ -402,6 +517,15 @@
     const sourcePageButtons = sourcePages.querySelectorAll('[data-rt-page-action]');
     const sourceCurrentPage = sourcePages.querySelector('[data-rt-current-page]');
     const sourcePageTotal = sourcePages.querySelector('[data-rt-page-total]');
+    const sourceRows = dialog.querySelector('[data-rt-source]');
+    const overrides = new Map();
+    const roomEditor = document.querySelector('[data-rt-room-override]');
+    const overrideSelect = roomEditor.querySelector('[data-rt-override-room]');
+    const overrideSave = roomEditor.querySelector('[data-rt-override-save]');
+    const overrideStatus = roomEditor.querySelector('[data-rt-override-status]');
+    let overrideRequest;
+    let overridePeriod;
+
     const clockLabel = value => value.length === 8 && value.endsWith(':00') ? value.slice(0, 5) : value;
 
     function periodTime(period) {
@@ -441,14 +565,45 @@
         const pageCount = Math.ceil(sourcePeriods.length / sourcePageSize);
         sourcePage = Math.max(0, Math.min(page, pageCount - 1));
         const offset = sourcePage * sourcePageSize;
-        const source = dialog.querySelector('[data-rt-source]');
-        source.replaceChildren();
+        sourceRows.replaceChildren();
         const periods = sourcePeriods.slice(offset, offset + sourcePageSize);
         for (const period of periods) {
-            const row = source.insertRow();
+            const row = sourceRows.insertRow();
+            row.insertCell().textContent = scheduleDate.format(new Date(period.date));
+            const roomCell = row.insertCell();
+            const separator = period.location.lastIndexOf(' · ');
+            const roomStart = separator < 0 ? 0 : separator + ' · '.length;
+            roomCell.append(period.location.slice(0, roomStart));
+            const roomNumber = document.createElement('span');
+            roomNumber.className = 'rt-room-number';
+            roomNumber.append(period.location.slice(roomStart));
+            const editRoom = document.createElement('button');
+            editRoom.type = 'button';
+            editRoom.className = 'rt-inline-edit';
+            editRoom.title = 'Change destination room';
+            editRoom.setAttribute('aria-label', `Change destination room for ${period.subject || period.subject_code}, ${periodTime(period)}`);
+            editRoom.dataset.rtRoomPeriod = period.key;
+            editRoom.disabled = Boolean(editingPeriod);
+            const pencil = document.createElement('i');
+            pencil.className = 'bx bx-pencil';
+            pencil.setAttribute('aria-hidden', 'true');
+            editRoom.append(pencil);
+            editRoom.addEventListener('click', () => openRoomOverride(period));
+            roomNumber.append(editRoom);
+            roomCell.append(roomNumber);
+            const destination = overrides.get(period.key) || selectedDefault();
+            if (destination && !maintenanceMode()) {
+                const label = document.createElement('small');
+                label.className = 'rt-row-destination';
+                label.textContent = `Destination: Room ${destination.code}`;
+                if (overrides.has(period.key) && preview && (
+                    !fitsSelectedScope(destination) || !roomsForPeriod(preview, period).some(room => room.key === destination.key)
+                )) {
+                    label.textContent += ' (choose another room)';
+                }
+                roomCell.append(label);
+            }
             for (const value of [
-                scheduleDate.format(new Date(period.date)),
-                period.location,
                 [period.subject_code, period.subject, period.class_label].filter(Boolean).join(' · '),
                 [period.faculty, period.employee_id].filter(Boolean).join(' · '),
             ]) {
@@ -460,7 +615,7 @@
             renderTimeCell(row.insertCell(), period);
         }
         for (let index = periods.length; index < sourcePageSize; index++) {
-            const row = source.insertRow();
+            const row = sourceRows.insertRow();
             row.className = 'rt-source-placeholder';
             row.setAttribute('aria-hidden', 'true');
             row.insertCell().colSpan = 5;
@@ -525,7 +680,7 @@
     }
 
     function openTimeEditor(cell, period) {
-        if (editingPeriod) return;
+        if (editingPeriod || scheduleRequest) return;
         editingPeriod = period.key;
         setSourcePagesDisabled(true);
         invalidatePendingValidation();
@@ -584,7 +739,7 @@
                 report(failure, error);
                 start.focus();
             } else if (!editingPeriod && dialog.open) {
-                renderTimeCell(cell, period);
+                if (cell.isConnected) renderTimeCell(cell, period);
                 setSourcePagesDisabled(false);
                 for (const button of dialog.querySelectorAll('[data-rt-inline-edit]')) button.disabled = false;
                 focusPeriodEdit(period.key);
@@ -601,14 +756,16 @@
     }
 
     function focusPeriodEdit(key) {
-        [...dialog.querySelectorAll('[data-rt-inline-edit]')].find(button => button.dataset.rtInlineEdit === key)?.focus();
+        [...sourceRows.querySelectorAll('[data-rt-inline-edit]')].find(button => button.dataset.rtInlineEdit === key)?.focus();
     }
 
     function invalidate() {
+        const hadValidatedDestination = Boolean(validated);
         validated = undefined;
         validatedSelection = undefined;
         validatedRoom = undefined;
         submit.disabled = true;
+        if (hadValidatedDestination) updateCapacityWarning();
     }
 
     function scheduleSummary(schedule = {}) {
@@ -634,38 +791,332 @@
         invalidate();
     }
 
-    function populateDestinations(result) {
+    function populateDestinations(result, recheckOverrides = false) {
         preview = result;
-        filterDestinations();
-        reportFormWarning(result.schedule_warning || (result.rooms.length ? '' : 'No classroom is available for all selected periods.'));
+        filterDestinations(recheckOverrides);
+        reportFormWarning(result.schedule_warning || (maintenanceMode() && !result.rooms.length
+            ? 'No classroom is available for all selected periods.' : ''));
     }
 
+    const headcount = period => period.student_count ?? (field('student_count').valueAsNumber || null);
+    const headcountGroup = dialog.querySelector('[data-rt-headcount-group]');
+    const headcountLabel = headcountGroup.querySelector('[data-rt-headcount]');
+    const capacityWarning = headcountGroup.querySelector('#rt-source-capacity-warning');
+    const capacityEdit = headcountGroup.querySelector('[data-rt-capacity-edit]');
+    capacityEdit.addEventListener('click', () => {
+        if (saving || editingPeriod || roomFields.disabled) return;
+        const room = field('room');
+        const missing = ['building', 'floor'].map(field).find(select => !select.value && !select.disabled);
+        if (missing) {
+            missing.focus();
+        } else if (room.disabled) {
+            dialog.querySelector('[data-rt-room-filter-status]').scrollIntoView({block: 'nearest'});
+        } else {
+            room.focus();
+            try { room.showPicker?.(); }
+            catch { /* The focused picker can still be opened manually. */ }
+        }
+    });
+
+    function availableFloors(result) {
+        const count = result.needs_count ? field('student_count').valueAsNumber || 0 : 0;
+        return Object.entries(result.floor_capacities || {})
+            .filter(([, capacity]) => capacity === null || capacity >= count)
+            .map(([floor]) => floor).sort((first, second) => first.localeCompare(second, undefined, {numeric: true}));
+    }
+
+    async function loadBuildingAvailability(selected, timeOptions, signal) {
+        const scope = {destination_campus: field('destination_campus').value, destination_building: field('building').value};
+        const key = JSON.stringify([scope, selected, timeOptions]);
+        if (buildingAvailability?.key === key && Date.now() - buildingAvailability.loadedAt < availabilityLifetime) {
+            return buildingAvailability.result;
+        }
+        const result = await request('preview', selected, {
+            individual_rooms: true, scoped_availability: true, keep_schedule: true, ...scope, ...timeOptions,
+        }, signal);
+        if (!signal.aborted) buildingAvailability = {key, loadedAt: Date.now(), result};
+        return result;
+    }
+
+    async function loadFloorAvailability(selected, timeOptions, signal) {
+        const scope = {
+            destination_campus: field('destination_campus').value,
+            destination_building: field('building').value,
+            destination_floor: field('floor').value,
+        };
+        const key = JSON.stringify([scope, selected, timeOptions]);
+        const cached = floorAvailability.get(key);
+        if (cached && Date.now() - cached.loadedAt < availabilityLifetime) return cached.result;
+        const data = await request('preview', selected, {
+            individual_rooms: true, scoped_availability: true, keep_schedule: true, ...scope, ...timeOptions,
+        }, signal);
+        const result = {
+            rooms: data.room_keys.map(key => data.room_options[key]),
+            period_rooms: Object.fromEntries(Object.entries(data.period_room_keys)
+                .map(([period, keys]) => [period, keys.map(key => data.room_options[key])])),
+            validation_issues: data.validation_issues,
+            source_capacities: data.source_capacities,
+        };
+        if (!signal.aborted) {
+            for (const [key, entry] of floorAvailability) {
+                if (Date.now() - entry.loadedAt >= availabilityLifetime) floorAvailability.delete(key);
+            }
+            floorAvailability.set(key, {loadedAt: Date.now(), result});
+        }
+        return result;
+    }
+
+    function roomsForPeriod(result, period) {
+        const count = headcount(period);
+        return (result.period_rooms?.[period.key] || [])
+            .filter(room => count === null || room.capacity === null || room.capacity >= count);
+    }
+
+    function fitsSelectedScope(room) {
+        return (!field('building').value || field('building').value === room.building)
+            && (!field('floor').value || field('floor').value === room.floor);
+    }
+
+    function availableOverrideRooms(result, period) {
+        const timing = savedTimings[period.key] || period;
+        const occupied = new Set();
+        for (const other of sourcePeriods) {
+            if (other.key === period.key || other.date !== period.date) continue;
+            const otherTiming = savedTimings[other.key] || other;
+            if (durationInSeconds(timing.start, otherTiming.end) <= 0
+                || durationInSeconds(otherTiming.start, timing.end) <= 0) continue;
+            const assigned = overrides.get(other.key)?.key || field('room').value;
+            if (assigned) occupied.add(assigned);
+        }
+        return (result.period_rooms?.[period.key] || [])
+            .filter(room => fitsSelectedScope(room) && !occupied.has(room.key));
+    }
+
+    async function refreshRoomOverride(roomKey) {
+        const controller = new AbortController();
+        overrideRequest = controller;
+        const selected = state.selected;
+        const period = overridePeriod;
+        overrideSelect.disabled = overrideSave.disabled = true;
+        report('Checking classroom availability…', overrideStatus);
+        try {
+            const result = await loadFloorAvailability(selected, destinationTimeOptions(), controller.signal);
+            if (controller.signal.aborted || !roomEditor.open || state.selected !== selected) return;
+            const rooms = availableOverrideRooms(result, period);
+            const defaultRoom = selectedDefault();
+            const needed = headcount(period) || 0;
+            const entries = capacityOptions(rooms.filter(room => room.key !== defaultRoom?.key), needed,
+                field('building').value, field('floor').value);
+            if (defaultRoom && rooms.some(room => room.key === defaultRoom.key && room.capacity >= needed)) {
+                entries.unshift(['default', `Use default: Room ${defaultRoom.code}`]);
+            } else if (!defaultRoom && overrides.has(period.key)) {
+                entries.unshift(['default', 'Use the default classroom when selected']);
+            }
+            options(overrideSelect, entries.length ? 'Choose a classroom' : 'No available classrooms', entries);
+            const stored = overrides.get(period.key)?.key;
+            const requested = roomKey ?? (stored && stored !== defaultRoom?.key ? stored : defaultRoom ? 'default' : '');
+            if (entries.some(([key, , disabled]) => key === requested && !disabled)) {
+                overrideSelect.value = requested;
+                report('', overrideStatus);
+                if (roomKey !== undefined) {
+                    if (requested === 'default') overrides.delete(period.key);
+                    else overrides.set(period.key, rooms.find(room => room.key === requested));
+                    preview = {...preview, ...result};
+                    roomEditor.close();
+                    validateRoom();
+                    [...sourceRows.querySelectorAll('[data-rt-room-period]')]
+                        .find(button => button.dataset.rtRoomPeriod === period.key)?.focus();
+                    return;
+                }
+            } else {
+                report(roomKey !== undefined || overrides.has(period.key)
+                    ? 'That classroom is no longer available. Choose another classroom.'
+                    : entries.length ? '' : 'No available classrooms for this schedule in the selected location.', overrideStatus);
+            }
+            overrideSelect.disabled = !entries.length;
+        } catch (error) {
+            if (!controller.signal.aborted) report(availabilityError(error), overrideStatus);
+        } finally {
+            if (overrideRequest === controller) {
+                overrideRequest = undefined;
+                overrideSave.disabled = overrideSelect.disabled || !overrideSelect.value;
+            }
+        }
+    }
+
+    function openRoomOverride(period) {
+        if (saving || editingPeriod) return;
+        showDestinationErrors = true;
+        if (!updateDestinationErrors({shake: true}) || field('room').disabled || roomFields.disabled) return;
+        if (maintenanceMode()) {
+            field('room').focus();
+            return;
+        }
+        overridePeriod = period;
+        roomEditor.querySelector('[data-rt-override-period]').textContent =
+            `${period.subject || period.subject_code} · ${periodTime({...period, ...savedTimings[period.key]})}`;
+        options(overrideSelect, 'Checking availability…', []);
+        roomEditor.showModal();
+        refreshRoomOverride();
+    }
+
+    overrideSelect.addEventListener('change', () => { overrideSave.disabled = !overrideSelect.value; });
+    roomEditor.querySelector('[data-rt-override-cancel]').addEventListener('click', () => roomEditor.close());
+    roomEditor.addEventListener('close', () => overrideRequest?.abort());
+    overrideSave.addEventListener('click', () => {
+        if (!overrideRequest && overrideSelect.value) refreshRoomOverride(overrideSelect.value);
+    });
+
+    function updateCapacityWarning(periods = maintenanceReview?.periods ?? sourcePeriods) {
+        const insufficient = new Set();
+        for (const period of periods) {
+            const count = headcount(period);
+            if (Number.isInteger(period.capacity) && period.capacity > 0 && count > period.capacity) {
+                insufficient.add(`${period.location} has ${period.capacity} recorded seats for ${count} students.`);
+            }
+        }
+        const sufficient = periods.length > 0 && periods.every(period => {
+            const room = (!maintenanceMode() && overrides.get(period.key)) || selectedDefault();
+            const count = headcount(period);
+            return count > 0 && Number.isInteger(room?.capacity) && room.capacity >= count;
+        });
+        report(insufficient.size && !sufficient ? `Original room capacity warning. ${[...insufficient].join(' ')}` : '',
+            capacityWarning);
+        capacityEdit.hidden = !insufficient.size || sufficient;
+        if (!capacityEdit.hidden) {
+            const needed = Math.max(...periods.map(period => headcount(period) || 0));
+            capacityEdit.querySelector('span').textContent = `Choose a room with at least ${needed} seats`;
+        }
+        headcountGroup.hidden = headcountLabel.hidden && capacityWarning.hidden;
+    }
+
+    function refreshSourceCapacities(capacities) {
+        if (capacities) {
+            for (const period of sourcePeriods) {
+                if (Object.hasOwn(capacities, period.room)) period.capacity = capacities[period.room];
+            }
+        }
+        updateCapacityWarning();
+    }
+
+    const affectedSection = dialog.querySelector('[data-rt-affected]');
+    let maintenanceReview, maintenanceRequest, maintenanceDraft;
+
+    const maintenanceMode = () => Boolean(maintenanceDraft) && field('reason').value === 'Room maintenance';
+
+    function maintenanceValues() {
+        const {start_date, start_time, end_date, end_time, description, schedule} = maintenanceDraft;
+        return {start_date, start_time, end_date, end_time, description, handoff: schedule};
+    }
+
+    function updateMaintenanceSubmit() {
+        submit.disabled = !maintenanceReview || Boolean(maintenanceRequest) || Boolean(saving)
+            || Boolean(Object.keys(maintenanceReview.validation_issues).length)
+            || !field('room').value;
+    }
+
+    async function reviewMaintenance() {
+        maintenanceRequest?.abort();
+        maintenanceRequest = undefined;
+        maintenanceReview = undefined;
+        affectedSection.hidden = true;
+        invalidatePendingValidation();
+        if (!maintenanceMode()) return;
+        preview = undefined;
+        field('room').disabled = true;
+        const maintenance = maintenanceValues();
+        const controller = new AbortController();
+        maintenanceRequest = controller;
+        reportFormWarning();
+        setSubmissionLoading(true);
+        try {
+            const result = await request('maintenance_preview', state.selected, {
+                reason: field('reason').value, maintenance, from_room: maintenanceDraft?.room ?? state.range?.room,
+                destination_campus: field('destination_campus').value, single_destination: true, ...destinationTimeOptions(),
+            }, controller.signal);
+            if (controller.signal.aborted || !dialog.open) return;
+            maintenanceReview = result;
+            headcountLabel.hidden = !result.needs_count;
+            field('student_count').required = result.needs_count;
+            updateCapacityWarning();
+            populateDestinations(result);
+            affectedSection.textContent = `${result.periods.length} periods to transfer. Use Available Classroom above to choose their destination.`;
+            affectedSection.hidden = false;
+            if (Object.keys(result.validation_issues).length) reportFormWarning('', result.validation_issues);
+        } catch (error) {
+            if (!controller.signal.aborted) {
+                reportFormWarning(Object.values(error.maintenanceErrors || {}).join(' ') || availabilityError(error), error.validationIssues);
+            }
+        } finally {
+            if (maintenanceRequest === controller) {
+                maintenanceRequest = undefined;
+                setSubmissionLoading(false);
+                updateMaintenanceSubmit();
+            }
+        }
+    }
+
+    function updateMaintenanceReason() {
+        if (maintenanceMode()) {
+            field('room').required = true;
+            conflictActions.hidden = true;
+            reviewMaintenance();
+        } else {
+            const leavingMaintenance = maintenanceDraft && (maintenanceRequest || maintenanceReview || !preview);
+            maintenanceRequest?.abort();
+            maintenanceRequest = maintenanceReview = undefined;
+            affectedSection.hidden = true;
+            if (dialog.open && leavingMaintenance) loadDestinations(false, true);
+        }
+    }
+
+    field('reason').addEventListener('change', updateMaintenanceReason);
     async function validateRoom() {
+        clearTimeout(headcountValidationTimer);
+        headcountValidationTimer = undefined;
+        if (maintenanceMode()) {
+            updateMaintenanceSubmit();
+            return;
+        }
         if (editingPeriod) return;
         const room = field('room').value;
         invalidatePendingValidation();
+        updateCapacityWarning();
+        renderSourcePage(sourcePage);
+        const effective = Object.fromEntries(sourcePeriods.map(period => [
+            period.key, overrides.get(period.key)?.key || room,
+        ]));
+        const complete = Object.values(effective).every(Boolean) && sourcePeriods.length > 0;
         if (!room && preview?.rooms.length) reportFormWarning('', preview.validation_issues);
-        if (!room || !preview) return;
+        if (!complete || !selectedDefault() || !preview) return;
         const timeOptions = destinationTimeOptions();
         const controller = new AbortController();
         scheduleRequest = controller;
         setSubmissionLoading(true);
         const details = {
             room, student_count: field('student_count').valueAsNumber,
-            destination_campus: field('destination_campus').value, keep_schedule: true, ...timeOptions,
+            destination_campus: field('destination_campus').value, keep_schedule: true, individual_rooms: true, ...timeOptions,
         };
+        if (overrides.size) {
+            Object.assign(details, {
+                destinations: effective,
+                destination_building: field('building').value, destination_floor: field('floor').value,
+            });
+        }
         reportFormWarning();
         try {
             const selection = state.selected;
-            await request('validate_destination', selection, details, controller.signal);
+            const result = await request(overrides.size ? 'validate_bulk' : 'validate_destination', selection, details, controller.signal);
             if (controller.signal.aborted || selection !== state.selected) return;
             validated = details;
             validatedSelection = selection;
-            validatedRoom = preview.rooms.find(item => item.key === room);
+            validatedRoom = overrides.get(sourcePeriods[0].key) || selectedDefault();
+            refreshSourceCapacities(result.source_capacities);
             submit.disabled = false;
         } catch (error) {
             if (!controller.signal.aborted) {
-                reportFormWarning(availabilityError(error), error.validationIssues);
+                floorAvailability.clear();
+                reportFormWarning(assignmentWarning(error), error.validationIssues);
             }
         } finally {
             if (scheduleRequest === controller) {
@@ -675,19 +1126,31 @@
         }
     }
 
-    async function loadDestinations(initial = false, preserveFilters = false, draft = null) {
+    function assignmentWarning(error) {
+        if (!error.assignmentErrors) return availabilityError(error);
+        return sourcePeriods.filter(period => error.assignmentErrors[period.key])
+            .map(period => `${period.subject || period.subject_code}: ${error.assignmentErrors[period.key]}`).join('\n');
+    }
+
+    async function loadDestinations(initial = false, preserveFilters = false, draft = null, recheckOverrides = false) {
         const previousRoom = preserveFilters ? field('room').value : '';
+        const previousPreview = preview;
         if (!preserveFilters) {
-            options(field('building'), 'All buildings', []);
-            options(field('floor'), 'All floors', []);
+            options(field('building'), 'Choose a building', []);
+            options(field('floor'), 'Choose a floor', []);
+            field('floor').disabled = true;
             options(field('room'), 'Choose a classroom', []);
+            defaultRooms = [];
+            updateDestinationErrors();
         }
         const timeOptions = destinationTimeOptions(draft ?? savedTimings);
         invalidatePendingValidation();
-        preview = undefined;
+        if (draft === null && !recheckOverrides) preview = undefined;
         field('room').disabled = true;
         report('', dialog.querySelector('[data-rt-room-filter-status]'));
         reportFormWarning();
+        conflictActions.hidden = true;
+        conflictActions.replaceChildren();
         if (initial) {
             setLoading(true);
         } else {
@@ -697,14 +1160,32 @@
             roomFields.disabled = true;
         }
         if (initial) dialog.showModal();
-        const minimumLoadingTime = initial ? new Promise(resolve => setTimeout(resolve, 350)) : Promise.resolve();
         const controller = new AbortController();
         scheduleRequest = controller;
         const selected = state.selected;
         try {
-            const result = await request('preview', selected, {
-                keep_schedule: true, destination_campus: initial ? '' : field('destination_campus').value, ...timeOptions,
-            }, controller.signal);
+            const scoped = !maintenanceMode() && preserveFilters && previousPreview && field('building').value;
+            let result;
+            if (scoped) {
+                const buildingResult = await loadBuildingAvailability(selected, timeOptions, controller.signal);
+                result = {...previousPreview, ...buildingResult, rooms: [], period_rooms: {}};
+                if (controller.signal.aborted) return;
+                const floor = field('floor').value;
+                if (floor && availableFloors(result).includes(floor)) {
+                    Object.assign(result, await loadFloorAvailability(selected, timeOptions, controller.signal));
+                    if (!result.rooms.length && !overrides.size) {
+                        result.floor_capacities = {...result.floor_capacities};
+                        delete result.floor_capacities[floor];
+                        buildingAvailability = undefined;
+                    }
+                }
+            } else {
+                result = await request('preview', selected, {
+                    individual_rooms: !maintenanceMode(), scoped_availability: !maintenanceMode() && draft === null,
+                    keep_schedule: true,
+                    destination_campus: initial ? '' : field('destination_campus').value, ...timeOptions,
+                }, controller.signal);
+            }
             if (controller.signal.aborted || selected !== state.selected || !dialog.open) return;
             if (draft !== null) {
                 savedTimings = draft;
@@ -712,15 +1193,22 @@
             }
             options(field('destination_campus'), 'Choose a campus', result.campuses.map(campus => [campus, campus]));
             field('destination_campus').value = result.campus;
-            dialog.querySelector('[data-rt-headcount]').hidden = !result.needs_count;
+            headcountLabel.hidden = !result.needs_count;
             field('student_count').required = result.needs_count;
-            if (draft === null) renderSource(result.periods);
-            populateDestinations(result);
+            if (!scoped && draft === null) renderSource(result.periods);
+            if (scoped) refreshSourceCapacities(result.source_capacities);
+            else updateCapacityWarning(result.periods);
+            const previousOverrides = overrides.size;
+            populateDestinations(result, recheckOverrides);
+            if (scoped && (previousOverrides !== overrides.size || previousRoom !== field('room').value)) {
+                renderSourcePage(sourcePage);
+            }
             const issues = {...result.validation_issues};
             const conflict = previousRoom && !field('room').value
                 && result.conflicts?.find(item => item.key === previousRoom);
             if (conflict && !issues.room) issues.room = `${conflict.room} is unavailable.\n${conflict.periods.join('\n')}`;
             if (Object.keys(issues).length) reportFormWarning('', issues);
+            offerSingleSource(result);
         } catch (error) {
             if (!controller.signal.aborted) {
                 if (draft !== null) {
@@ -728,13 +1216,14 @@
                 } else reportFormWarning(availabilityError(error), error.validationIssues);
             }
         } finally {
-            await minimumLoadingTime;
             if (scheduleRequest === controller) {
                 scheduleRequest = undefined;
                 setSubmissionLoading(false);
                 roomFields.disabled = Boolean(editingPeriod) || !field('destination_campus').value;
                 setLoading(false);
-                if (preserveFilters && preview && field('room').value) await validateRoom();
+                if (maintenanceMode() && !editingPeriod) {
+                    await reviewMaintenance();
+                } else if (preview && (field('room').value || overrides.size)) await validateRoom();
             }
         }
     }
@@ -744,11 +1233,20 @@
         requestPending = true;
         synchronize();
         form.reset();
+        floorAvailability.clear();
+        buildingAvailability = undefined;
+        overrides.clear();
+        defaultRooms = [];
+        showDestinationErrors = false;
+        updateDestinationErrors();
+        maintenanceDraft = maintenanceReview = undefined;
+        updateMaintenanceReason();
         savedTimings = {};
         editingPeriod = undefined;
         sourcePage = 0;
         options(field('destination_campus'), 'Choose a campus', []);
         renderSource([]);
+        updateCapacityWarning([]);
         try {
             await loadDestinations(true);
         } finally {
@@ -841,24 +1339,60 @@
         state.filter = filter.checked;
         publish();
     });
-    const destinationFilters = ['building', 'floor', 'room'];
-    for (const name of [...destinationFilters.slice(0, -1), 'student_count']) {
+    for (const name of ['building', 'floor']) {
         field(name).addEventListener('change', () => {
-            if (name !== 'student_count') {
-                for (const dependent of destinationFilters.slice(destinationFilters.indexOf(name) + 1)) {
-                    field(dependent).value = '';
-                }
+            if (name === 'building' && !maintenanceMode() && field('building').value) {
+                field('floor').disabled = true;
+                loadDestinations(false, true, null, true);
+                return;
             }
-            filterDestinations();
-            validateRoom();
+            filterDestinations(true);
+            if (maintenanceMode()) {
+                updateMaintenanceSubmit();
+            } else if (field('building').value && field('floor').value) {
+                renderSourcePage(sourcePage);
+                loadDestinations(false, true, null, true);
+            } else {
+                validateRoom();
+            }
         });
     }
-    field('room').addEventListener('change', validateRoom);
-    field('destination_campus').addEventListener('change', () => loadDestinations());
-    field('student_count').addEventListener('input', () => {
-        if (preview) invalidatePendingValidation();
+    field('room').addEventListener('change', () => {
+        updateDestinationErrors();
+        validateRoom();
     });
-    dialog.addEventListener('close', () => scheduleRequest?.abort());
+    field('destination_campus').addEventListener('change', () => {
+        overrides.clear();
+        if (maintenanceMode()) reviewMaintenance();
+        else loadDestinations();
+    });
+    field('student_count').addEventListener('input', () => {
+        updateCapacityWarning();
+        if (maintenanceMode()) {
+            filterDestinations();
+            updateMaintenanceSubmit();
+        } else if (preview && !(scheduleRequest && field('room').disabled)) {
+            invalidatePendingValidation();
+            clearTimeout(headcountValidationTimer);
+            headcountValidationTimer = setTimeout(recheckHeadcount, 250);
+        }
+    });
+    field('student_count').addEventListener('change', () => {
+        if (headcountValidationTimer !== undefined) recheckHeadcount();
+    });
+    function recheckHeadcount() {
+        clearTimeout(headcountValidationTimer);
+        headcountValidationTimer = undefined;
+        if (!dialog.open || editingPeriod || saving || (scheduleRequest && field('room').disabled)) return;
+        filterDestinations();
+        validateRoom();
+    }
+    dialog.addEventListener('close', () => {
+        clearTimeout(headcountValidationTimer);
+        headcountValidationTimer = undefined;
+        scheduleRequest?.abort();
+        maintenanceRequest?.abort();
+    });
 
     const progressTitle = progress.querySelector('[data-rt-progress-title]');
     const progressTimeline = progress.querySelector('[data-rt-progress-timeline]');
@@ -908,6 +1442,31 @@
         if (status !== 'pending') progressClose.focus();
     }
 
+    function startTransferProgress(periods, destination, destinationCount = 1, title = 'Transferring Class...') {
+        const sourceNumbers = [...new Set(periods.map(period => period.code).filter(Boolean))];
+        const locations = [...new Set(periods.map(period => period.location.split(' · ').slice(0, -1).join(' · ')))];
+        const destinationNumber = destinationCount > 1 ? `${destinationCount} classrooms` : `Room ${destination.code}`;
+        const destinationLocation = destinationCount > 1 ? '' : destination.label.split(' · ').slice(0, -1).join(' · ');
+        progress.querySelector('[data-rt-source-number]').textContent =
+            `${sourceNumbers.length === 1 ? 'Room' : 'Rooms'} ${sourceNumbers.join(', ')}`;
+        progress.querySelector('[data-rt-progress-source]').textContent = locations.join(' / ');
+        progress.querySelector('[data-rt-destination-number]').textContent = destinationNumber;
+        progress.querySelector('[data-rt-progress-destination]').textContent = destinationLocation;
+        showProgressStage(0);
+        showProgress('pending', title);
+        return {destinationNumber, destinationLocation};
+    }
+
+    async function finishTransferProgress(title, message, {receipt = true} = {}) {
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            await new Promise(resolve => window.setTimeout(resolve, 280));
+            showProgressStage(2);
+            await new Promise(resolve => window.setTimeout(resolve, 280));
+        }
+        showProgress('success', title, message);
+        progressReceipt.hidden = !receipt;
+    }
+
     progress.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
     progressClose.addEventListener('click', () => progress.close());
     progress.addEventListener('close', () => {
@@ -915,31 +1474,68 @@
         else if (dialog.open) validateRoom();
     });
 
+    async function saveMaintenanceTransfer() {
+        if (!maintenanceReview || submit.disabled || !form.reportValidity()) return;
+        const destination = selectedDefault();
+        if (!destination) return;
+        const maintenance = maintenanceValues();
+        saving = submit.disabled = true;
+        startTransferProgress(maintenanceReview.periods, destination, 1, 'Transferring classes and scheduling maintenance…');
+        try {
+            const result = await request('save', state.selected, {
+                reason: field('reason').value, remarks: field('remarks').value, maintenance,
+                room: field('room').value, reviewed_periods: maintenanceReview.periods.map(period => period.key),
+                from_room: maintenanceDraft?.room ?? state.range?.room,
+                destination_campus: field('destination_campus').value,
+                student_count: field('student_count').valueAsNumber, ...destinationTimeOptions(),
+            });
+            showProgressStage(1);
+            const historyUrl = new URL(dialog.dataset.historyUrl, location.origin);
+            historyUrl.searchParams.set('open', `transfer-group-${result.transfer_id}`);
+            completedTimetable = historyUrl;
+            state = {active: false, selected: [], faculty: '', filter: false};
+            publish();
+            dialog.close();
+            await finishTransferProgress('Classes transferred and maintenance scheduled', result.message, {receipt: false});
+        } catch (error) {
+            if (error.maintenanceErrors) {
+                progress.close();
+                reportFormWarning(Object.values(error.maintenanceErrors).join(' '));
+            } else {
+                reportFormWarning(error.message, error.validationIssues);
+                showProgress('error', 'Transfer and maintenance could not be completed', error.message);
+            }
+        } finally {
+            saving = false;
+            updateMaintenanceSubmit();
+        }
+    }
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
+        if (maintenanceMode()) {
+            if (!saving && !editingPeriod && !maintenanceRequest) await saveMaintenanceTransfer();
+            return;
+        }
         if (saving || editingPeriod || scheduleRequest || !validated || !validatedRoom || validatedSelection !== state.selected) return;
         const details = validated;
         const destination = validatedRoom;
+        const destinationCount = details.destinations ? new Set(Object.values(details.destinations)).size : 1;
         const back = dialog.querySelector('[data-rt-back]');
         const cancelButton = dialog.querySelector('[data-rt-cancel]');
         saving = submit.disabled = back.disabled = cancelButton.disabled = true;
-        const sourceNumbers = [...new Set(sourcePeriods.map(period => period.code))].filter(Boolean);
-        progress.querySelector('[data-rt-source-number]').textContent =
-            `${sourceNumbers.length === 1 ? 'Room' : 'Rooms'} ${sourceNumbers.join(', ')}`;
-        progress.querySelector('[data-rt-progress-source]').textContent =
-            [...new Set(sourcePeriods.map(period => period.location.split(' · ').slice(0, -1).join(' · ')))].join(' / ');
-        const destinationNumber = `Room ${destination.code}`;
-        const destinationLocation = destination.label.split(' · ').slice(0, -1).join(' · ');
-        progress.querySelector('[data-rt-destination-number]').textContent = destinationNumber;
-        progress.querySelector('[data-rt-progress-destination]').textContent = destinationLocation;
-        showProgressStage(0);
-        showProgress('pending', 'Transferring Class...');
+        const {destinationNumber, destinationLocation} = startTransferProgress(sourcePeriods, destination, destinationCount);
         try {
             const result = await request('save', state.selected, {
                 ...details, reason: field('reason').value, remarks: field('remarks').value,
             });
             showProgressStage(1);
-            completedTimetable = timetableDestination(destination, details.destination_campus, result.schedule);
+            if (destinationCount > 1) {
+                completedTimetable = new URL(dialog.dataset.historyUrl, location.origin);
+                completedTimetable.searchParams.set('open', `transfer-group-${result.transfer_id}`);
+            } else {
+                completedTimetable = timetableDestination(destination, details.destination_campus, result.schedule);
+            }
             invalidate();
             state = {active: false, selected: [], faculty: '', filter: false};
             publish();
@@ -948,15 +1544,11 @@
             progress.querySelector('[data-rt-success-room]').textContent = destinationNumber;
             progress.querySelector('[data-rt-success-location]').textContent = destinationLocation;
             progress.querySelector('[data-rt-success-schedule]').replaceChildren(...scheduleSummary(result.schedule).children);
-            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                await new Promise(resolve => window.setTimeout(resolve, 280));
-                showProgressStage(2);
-                await new Promise(resolve => window.setTimeout(resolve, 280));
-            }
-            showProgress('success', 'Class transferred successfully.');
+            await finishTransferProgress('Class transferred successfully.');
         } catch (error) {
             invalidate();
-            reportFormWarning(error.message, error.validationIssues);
+            floorAvailability.clear();
+            reportFormWarning(assignmentWarning(error), error.validationIssues);
             showProgress('error', 'Transfer could not be completed', formError.textContent);
         } finally {
             saving = back.disabled = cancelButton.disabled = false;
@@ -971,6 +1563,22 @@
         synchronize();
     });
     restore();
+    if (timetable && new URLSearchParams(location.search).has('maintenance_transfer')) {
+        let draft;
+        try {
+            draft = JSON.parse(sessionStorage.getItem('gsams-maintenance-transfer'));
+            sessionStorage.removeItem('gsams-maintenance-transfer');
+        } catch {}
+        if (draft?.room === timetable.dataset.rtRoom) {
+            state = {active: false, selected: [], faculty: '', filter: false};
+            maintenanceDraft = draft;
+            options(field('destination_campus'), 'Choose a campus', [[draft.campus, draft.campus]]);
+            field('destination_campus').value = draft.campus;
+            field('reason').value = 'Room maintenance';
+            dialog.showModal();
+            updateMaintenanceReason();
+        }
+    }
     if (classroomPicker && !state.selected.length) state.active = false;
     const url = new URL(location.href);
     if (url.searchParams.get('transfer') === 'running') {

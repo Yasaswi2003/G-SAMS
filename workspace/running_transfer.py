@@ -1,5 +1,6 @@
 """Transfer scheduled timetable occurrences and confirmed classroom bookings."""
 import json
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 
 from django.db import DatabaseError, transaction
@@ -11,9 +12,14 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods
 
 from . import class_utilization as cu
-from .booking_workflow import audit, lock_bookings, role
-from .classroom_transfer import availability, campus_classrooms, faculty_details, local_now, location_label, transfer_access
-from .classroom_maintenance import window_map
+from .booking_workflow import CLASSROOM_OPERATOR_ROLES, audit, lock_bookings, role
+from .classroom_transfer import (
+    availability, availability_bookings, campus_classrooms, faculty_details, local_now, location_label, transfer_access,
+)
+from .classroom_maintenance import (
+    TRANSFER_REASONS, MaintenanceDetailsError, affected_bookings, save_linked_maintenance, transfer_schedule,
+    validate_conflicts, window_map,
+)
 from .holidays import closures_on
 from .models import ClassroomBooking, ClassroomTransfer, ClassroomTransferRequest
 
@@ -284,7 +290,7 @@ def destination_schedule(catalog, schedule, periods, day, room_key):
     bookings = ClassroomBooking.objects.filter(
         is_active=True, status__in=('pending', 'hod_approved', 'confirmed'),
         booking_date=day, from_time__lt=closing, to_time__gt=opening,
-    )
+    ).exclude(status='pending', booking_source='hod_request')
     for booking in bookings:
         room = catalog[1].get(booking.room_key) or cu._resolve_room({
             'campus_code': booking.campus_code, 'building_name': booking.building_name, 'room_number': booking.room_code,
@@ -340,7 +346,7 @@ def source_periods(catalog, room, dates, now):
     return source_periods_for_rooms(catalog, {room['key']: room}, dates, now)
 
 
-def source_periods_for_rooms(catalog, rooms, dates, now):
+def source_periods_for_rooms(catalog, rooms, dates, now, *, include_approved=False):
     from .room_transfer_history import active_booked_transfers
 
     rooms = {key: room for key, room in rooms.items() if not room['maintenance']}
@@ -350,7 +356,8 @@ def source_periods_for_rooms(catalog, rooms, dates, now):
     transferred_bookings = active_booked_transfers(dates[0], dates[-1])
     bookings_by_day = {}
     for booking in ClassroomBooking.objects.filter(
-        is_active=True, status='confirmed', booking_date__in=dates,
+        is_active=True, status__in=('confirmed', 'hod_approved') if include_approved else ('confirmed',),
+        booking_date__in=dates,
     ).select_related('booked_by'):
         if booking.pk in transferred_bookings:
             continue
@@ -531,8 +538,34 @@ class DestinationAvailabilityError(ValueError):
         super().__init__('\n'.join(issues.values()))
 
 
+def transfer_week_schedules(catalog, dates, *, room_keys=None, faculty_ids=()):
+    weeks = {day - timedelta(days=day.weekday()) for day in dates}
+    overrides = defaultdict(list)
+    for transfer in ClassroomTransfer.objects.active().during(min(weeks), max(weeks) + timedelta(days=6)):
+        affected = {transfer.class_date, transfer.destination_date} - {None}
+        for monday in {day - timedelta(days=day.weekday()) for day in affected} & weeks:
+            overrides[monday].append(transfer)
+    base, schedules = {}, {}
+    for day in dates:
+        term = cu.get_current_semester(day)
+        monday = day - timedelta(days=day.weekday())
+        key = term, monday
+        if key not in schedules:
+            # A moved occurrence can originate outside the rooms in scope.
+            scoped = bool(room_keys) and not overrides[monday]
+            base_key = term, scoped
+            if base_key not in base:
+                base[base_key] = cu._load_timetable(
+                    term, catalog[1], catalog[2], room_keys=room_keys if scoped else None,
+                    room_or_faculty_ids=faculty_ids if scoped else None,
+                )
+            schedules[key] = cu.apply_room_transfers(base[base_key], overrides[monday], catalog[1], week_start=monday)
+    return {day: schedules[cu.get_current_semester(day), day - timedelta(days=day.weekday())] for day in dates}
+
+
 def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination_key=None, *,
-                    period_rooms=None, review_rooms=None, review_issues=None):
+                    period_rooms=None, review_rooms=None, review_issues=None, overlapping_sources=None,
+                    period_issues=None):
     edits = params.get('schedule', {})
     if not isinstance(edits, dict) or set(edits) - set(keys):
         raise ValueError('Review the destination date and times for each selected class.')
@@ -589,36 +622,70 @@ def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination
                        'Change a period’s time or deselect it and transfer it separately.')
             if params.get('keep_schedule') is not True or review_issues is None:
                 raise ValueError(overlap)
+            if overlapping_sources is not None:
+                overlapping_sources.extend(dict.fromkeys(rows[key]['room_key'] for key in (first_key, second_key)))
             break
 
     suppressed = {(day, row.get('occurrence_key')) for day, row, _, _, booking in chosen if booking is None}
     bookings_moved = [booking.pk for *_, booking in chosen if booking is not None]
-    available_by_key, blocked, weeks = None, {}, {}
+    days = sorted({day for day, _, _ in assigned.values()})
+    bookings_by_day = defaultdict(list)
+    split = params.get('destinations')
+    chosen_rooms = set(split.values()) if isinstance(split, dict) and all(isinstance(key, str) for key in split.values()) else None
+    scoped = params.get('scoped_availability') is True
+    choices_only = scoped and params.get('action') == 'preview'
+    allow_unknown_capacity = params.get('keep_schedule') is True and params.get('individual_rooms') is not True
+    building = params.get('destination_building') if scoped or params.get('bulk') is True else None
+    floor = params.get('destination_floor') if scoped else None
+    candidates_in_scope = [room for room in campus_classrooms(catalog[0], campus)
+                           if (not destination_key or room['key'] == destination_key)
+                           and (not chosen_rooms or room['key'] in chosen_rooms)
+                           and (not building or room['building_key'] == building)
+                           and (not floor or (room['floor_code'] or 'Unrecorded') == floor)]
+    candidate_keys = {room['key'] for room in candidates_in_scope}
+    faculty_ids = {cu._normalise(row['instructor_id']) for row in rows.values()} - {'', 'NOT PROVIDED'}
+    schedules = transfer_week_schedules(
+        catalog, days, room_keys=candidate_keys if params.get('keep_schedule') is True else None, faculty_ids=faculty_ids,
+    )
+    schedule_by_day = {
+        day: [(time.fromisoformat(item['exact_start']), time.fromisoformat(item['exact_end']), item)
+              for item in schedules[day] if item['weekday'] == cu.DAYS[day.weekday()]
+              and (day, item['occurrence_key']) not in suppressed]
+        for day in days
+    }
+    for booking in availability_bookings(days, min(start for _, start, _ in assigned.values()),
+                                         max(end for _, _, end in assigned.values()), bookings_moved):
+        ids = (booking['teacher_id'],) if booking['teacher_id'] else (
+            booking['booked_by__emp_id'], booking['booked_by__username'],
+        )
+        bookings_by_day[booking['booking_date']].append((booking, {value.casefold() for value in ids if value}))
+    windows = window_map(days[0], days[-1], candidate_keys, dates=days, bounds_only=True)
+    available_by_key, blocked = None, {}
     room_categories = {key: label for key, label, _ in cu.REPORT_CATEGORIES}
     faculty_conflicts = set()
     cohort_conflicts = set()
     unverified_faculty = set()
     for key, (_, row, _, _, _) in zip(keys, chosen):
         day, start, end = assigned[key]
-        monday = day - timedelta(days=day.weekday())
-        week_key = (cu.get_current_semester(day), monday)
-        if week_key not in weeks:
-            weeks[week_key] = cu._load_timetable(week_key[0], catalog[1], catalog[2], week_start=monday)
-        weekday = cu.DAYS[day.weekday()]
-        schedule = [item for item in weeks[week_key] if item['weekday'] == weekday
-                    and (day, item['occurrence_key']) not in suppressed]
-        overlapping = [item for item in schedule if not item.get('room_transfer_hold')
-                       and time.fromisoformat(item['exact_start']) < end and time.fromisoformat(item['exact_end']) > start]
+        schedule = [item for begins, ends, item in schedule_by_day[day] if begins < end and ends > start]
+        bookings = [(booking, ids) for booking, ids in bookings_by_day[day]
+                    if booking['from_time'] < end and booking['to_time'] > start]
         faculty = cu._normalise(row['instructor_id'])
         cohort = None
         if params.get('keep_schedule') is not True and assigned[key] != originals[key]:
             cohort = cohort_identity(row)
         prefix = f'{day:%a, %d %b %Y}, {start:%H:%M}–{end:%H:%M}'
+        if params.get('bulk') is True:
+            prefix = f'{row["subject_code"]} {row["subject_name"]}, {prefix}'
+        period_conflict = ''
         if faculty in ('', 'NOT PROVIDED') and (
             params.get('explicit_destination') is True or params.get('keep_schedule') is True or destination_key
         ):
             unverified_faculty.add(f'{prefix}: Faculty ID is missing for {row["instructor_name"] or row["subject_name"]}.')
-        for clash in overlapping:
+            period_conflict = 'Faculty ID is missing.'
+        for clash in schedule:
+            if clash.get('room_transfer_hold'):
+                continue
             same_faculty = faculty not in ('', 'NOT PROVIDED') and cu._normalise(clash['instructor_id']) == faculty
             same_cohort = cohort and cohort_identity(clash) == cohort
             if not same_faculty and not same_cohort:
@@ -627,23 +694,21 @@ def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination
                       f'({clash["instructor_name"]}, Room {clash["room_code"]}, {clash["building"]}, '
                       f'{clash["campus"]}, {clash["exact_start"][:5]}–{clash["exact_end"][:5]}).')
             (faculty_conflicts if same_faculty else cohort_conflicts).add(detail)
+            period_conflict = 'Faculty or class has another scheduled period.'
         if faculty not in ('', 'NOT PROVIDED'):
-            bookings = ClassroomBooking.objects.filter(
-                Q(teacher_id__iexact=faculty) | (Q(teacher_id='') & (
-                    Q(booked_by__emp_id__iexact=faculty) | Q(booked_by__username__iexact=faculty)
-                )),
-                booking_date=day, from_time__lt=end, to_time__gt=start, is_active=True,
-                status__in=('pending', 'hod_approved', 'confirmed'),
-            ).exclude(pk__in=bookings_moved).select_related('booked_by')
-            for booking in bookings:
+            for booking, ids in bookings:
+                if faculty.casefold() not in ids:
+                    continue
+                period_conflict = 'Faculty has another room booking.'
                 faculty_conflicts.add(
-                    f'{prefix}: {booking.teacher_name or row["instructor_name"]} is booked for '
-                    f'{booking.subject_code} {booking.subject_name or booking.title} in Room {booking.room_code}, '
-                    f'{booking.from_time:%H:%M}–{booking.to_time:%H:%M}.'
+                    f'{prefix}: {booking["teacher_name"] or row["instructor_name"]} is booked for '
+                    f'{booking["subject_code"]} {booking["subject_name"] or booking["title"]} in Room {booking["room_code"]}, '
+                    f'{booking["from_time"]:%H:%M}–{booking["to_time"]:%H:%M}.'
                 )
         candidates = availability(
             catalog, {'campus': campus}, {'room_key': '', 'occurrence_key': ''}, day, start, end,
-            schedules=schedule, room_key=destination_key, restoring=True, excluded_bookings=bookings_moved, explain=True,
+            schedules=schedule, restoring=True, explain=not choices_only, candidate_rooms=candidates_in_scope,
+            bookings=[booking for booking, _ in bookings], windows=windows,
         )
         eligible = {}
         for item in candidates:
@@ -653,12 +718,14 @@ def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination
             if review_rooms is not None and capacity:
                 review_rooms[item['key']] = {**item, 'capacity': capacity}
             if item['state'] == 'Available' and not unchanged and (
-                capacity is not None or params.get('keep_schedule') is True
+                capacity is not None or allow_unknown_capacity
             ):
                 category = {'l1': 'L1', 'l2': 'L2', 'lab': 'Lab'}.get(room_meta['category_key'])
                 eligible[item['key']] = {**item, 'capacity': capacity, 'category': category or room_categories.get(
                     room_meta['report_category_key'], room_meta['category_label'],
                 )}
+                continue
+            if choices_only:
                 continue
             reason = 'Original classroom' if unchanged else item['state']
             if reason == 'Available':
@@ -666,7 +733,6 @@ def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination
             if reason == 'Occupied':
                 reason = item.get('conflict') or reason
             if reason == 'Under maintenance' and destination_key:
-                windows = window_map(day, day, [destination_key])
                 details = [f'{window.start:%H:%M}–{window.end:%H:%M}'
                            for window in windows.get((destination_key, day), ())
                            if window.start < end and window.end > start]
@@ -679,6 +745,8 @@ def reschedule_plan(params, catalog, keys, chosen, source_room, now, destination
             conflict['periods'].append(f'{prefix}: {reason}')
         if period_rooms is not None:
             period_rooms[key] = eligible
+        if period_issues is not None and period_conflict:
+            period_issues[key] = period_conflict
         available_by_key = eligible if available_by_key is None else {
             room_key: item for room_key, item in available_by_key.items() if room_key in eligible
         }
@@ -719,7 +787,8 @@ def validate_assignments(keys, chosen, assigned, destinations, check_schedule):
         for kind, resource in resources:
             slot = day, kind, resource
             if slot in occupied and occupied[slot] > start:
-                raise ValueError(f'{day:%d %b %Y}, {start:%H:%M}: selected periods overlap for the same {kind}.')
+                raise ValueError(f'{day:%d %b %Y}, {start:%H:%M}: {row["subject_code"]} {row["subject_name"]}: '
+                                 f'selected periods overlap for the same {kind}.')
             occupied[slot] = end
 
 
@@ -740,6 +809,62 @@ def selected_transfer(request, params, catalog, campus, now):
     if params.get('action') == 'range_periods':
         return range_periods(params, catalog, room, campus, now)
     flow = params.get('flow')
+    action = params.get('action')
+    maintenance = None
+    maintenance_keys = set()
+    if (flow == 'timetable' and params.get('reason') in TRANSFER_REASONS
+            and (action == 'maintenance_preview' or (action == 'save' and 'maintenance' in params))):
+        entries = params.get('selected')
+        if not isinstance(entries, list) or any(not isinstance(item, dict) for item in entries):
+            raise ValueError('Select the original classroom.')
+        sources = {item.get('room') for item in entries if isinstance(item.get('room'), str)}
+        if not sources and not entries and isinstance(source_key, str):
+            sources.add(source_key)
+        if len(sources) != 1 or any(item.get('room') not in sources for item in entries):
+            raise ValueError('Schedule maintenance for one original classroom at a time.')
+        original = catalog[1].get(next(iter(sources)))
+        if not original or (campus and campus_code(original['campus_key']) != campus):
+            raise ValueError('Choose an original classroom on your campus.')
+        maintenance = transfer_schedule(params.get('maintenance'), params['reason'], original, catalog, now,
+                                        allow_handoff=role(request.user) in CLASSROOM_OPERATOR_ROLES, require_description=action == 'save')
+        _, rooms, windows = maintenance
+        validate_conflicts(windows, rooms, None)
+        dates = sorted({day for day, _, _ in windows})
+        affected = source_periods_for_rooms(catalog, {original['key']: original}, dates, now, include_approved=True)
+        by_day = defaultdict(list)
+        for day, start, end in windows:
+            by_day[day].append((start, end))
+        logical = set()
+        expanded = {item['key']: item for item in entries if isinstance(item.get('key'), str)}
+        if len(expanded) != len(entries):
+            raise ValueError('Review the selected transfer periods.')
+        for key in [*expanded, *(key for key in affected if key not in expanded)]:
+            if key not in affected:
+                continue
+            day, row, start, end, booking = affected[key]
+            identity = (day.isoformat(), booking.pk if booking else row['occurrence_key'])
+            if identity not in logical and any(start < close and end > opening for opening, close in by_day[day]):
+                logical.add(identity)
+                maintenance_keys.add(key)
+                expanded[key] = {'key': key, 'room': original['key']}
+        unresolved = [
+            item for item in affected_bookings(rooms, windows, catalog) if item['blocking']
+            and (item['date'], item.get('occurrence', item['reference'])) not in logical
+        ]
+        if unresolved:
+            details = '; '.join(f"{item['date']} {item['start']}–{item['end']} "
+                                f"{item.get('subject') or item['faculty'] or item['status']}" for item in unresolved[:5])
+            raise ValueError(f'Some affected schedules cannot be moved by this transfer: {details}.')
+        if not expanded:
+            raise ValueError('No classes or approved bookings overlap. Use Manage Classroom Maintenance to schedule the empty room.')
+        if params.get('destination_campus') and campus and campus_code(params['destination_campus']) != campus:
+            raise ValueError('Choose destination classrooms on your campus.')
+        params = {**params, 'selected': list(expanded.values()), 'keep_schedule': True}
+        if action == 'save' and not isinstance(params.get('destinations'), dict):
+            reviewed = params.get('reviewed_periods')
+            if (not isinstance(reviewed, list) or any(not isinstance(key, str) for key in reviewed)
+                    or set(reviewed) != set(expanded)):
+                raise ValueError('The affected periods changed. Review maintenance availability again.')
     if flow == 'timetable':
         entries = params.get('selected')
         if isinstance(entries, list) and len(entries) > 1000:
@@ -765,8 +890,15 @@ def selected_transfer(request, params, catalog, campus, now):
         dates = sorted(set().union(*by_room.values()))
         if dates[0] < now.date() or (dates[-1] - now.date()).days > 366:
             raise ValueError('Choose upcoming periods within the next year.')
-        periods = source_periods_for_rooms(catalog, {key: catalog[1][key] for key in by_room}, dates, now)
-        if any(item['key'] not in periods or periods[item['key']][1]['room_key'] != item['room'] for item in entries):
+        periods = source_periods_for_rooms(catalog, {key: catalog[1][key] for key in by_room}, dates, now,
+                                           include_approved=maintenance is not None)
+        stale_keys = [item['key'] for item in entries
+                      if item['key'] not in periods or periods[item['key']][1]['room_key'] != item['room']]
+        if stale_keys:
+            if params.get('bulk') is True:
+                return JsonResponse({'error': 'Selected classes changed. Go back and review the timetable.',
+                                     'assignment_errors': dict.fromkeys(stale_keys, 'Class is no longer selectable.')},
+                                    status=400)
             raise ValueError('One or more selected periods changed. Review the timetable and select them again.')
     else:
         if not room or (campus and campus_code(room['campus_key']) != campus):
@@ -810,6 +942,30 @@ def selected_transfer(request, params, catalog, campus, now):
         or bool(params.get('destination_campus') and params.get('destination_campus') != room['campus_key'])
     )
     action = params.get('action')
+    source_capacities = {row['room_key']: catalog[1][row['room_key']]['capacity'] for _, row, _, _ in sessions}
+    if action == 'maintenance_preview' and maintenance:
+        per_period = None if params.get('single_destination') is True else {}
+        issues = {}
+        assigned, common_rooms, conflicts = reschedule_plan(
+            params, catalog, keys, chosen, room, now, period_rooms=per_period, review_issues=issues,
+        )
+        known_count = max((row.get('student_count') or 0 for _, row, _, _ in sessions), default=0)
+        result = []
+        for key in sorted(keys, key=assigned.__getitem__):
+            day, start, end = assigned[key]
+            period = display(key)
+            period.update(affected=key in maintenance_keys, current=day == now.date() and start <= now.time() < end)
+            if per_period is not None:
+                period.update(rooms=[item for item in per_period[key].values() if item['key'] != room['key']],
+                              conflicts=[f"{item['room']}: {detail}" for item in conflicts for detail in item['periods']
+                                         if detail.startswith(f'{day:%a, %d %b %Y}, {start:%H:%M}–{end:%H:%M}')][:20])
+            result.append(period)
+        return JsonResponse({'periods': result, 'validation_issues': issues,
+                             'source': location_label(room),
+                             'rooms': [item for item in common_rooms if item['key'] != room['key']
+                                       and (item['capacity'] is None or item['capacity'] >= known_count)],
+                             'buildings': destination_filters(catalog, params.get('destination_campus') or room['campus_key']),
+                             'needs_count': any(item['student_count'] is None for item in result)})
     if flow == 'timetable' and action == 'source_summary':
         return JsonResponse({
             'periods': [display(key) for key in sorted(keys, key=lambda key: (periods[key][0], periods[key][2], key))],
@@ -835,12 +991,39 @@ def selected_transfer(request, params, catalog, campus, now):
         ):
             raise ValueError('Enter the highest class headcount and choose a classroom with enough seats.')
         return JsonResponse({'room': destinations[0]['label'], 'faculty_available': True, 'room_available': True,
+                             'source_capacities': source_capacities,
                              'schedule': {key: {'date': day.isoformat(), 'start': start.isoformat(), 'end': end.isoformat()}
                                           for key, (day, start, end) in assigned.items()}})
     if params.get('explicit_destination') is True and not changed_schedule:
         raise ValueError('Choose the destination schedule before proceeding.')
     split = params.get('destinations')
-    if split is not None and (flow != 'timetable' or action != 'save' or not isinstance(split, dict)
+    bulk = flow == 'timetable' and params.get('bulk') is True and maintenance is None
+    split_review = action == 'validate_bulk' and flow == 'timetable' and keep_schedule and split is not None
+    individual_rooms = flow == 'timetable' and keep_schedule and params.get('individual_rooms') is True
+    destination_campus = params.get('destination_campus') or room['campus_key']
+    building = params.get('destination_building')
+    floor = params.get('destination_floor')
+    scoped_preview = individual_rooms and action == 'preview' and params.get('scoped_availability') is True
+    if scoped_preview:
+        buildings = destination_filters(catalog, destination_campus)
+        if not building and not floor:
+            return JsonResponse({
+                'periods': [display(key) for key in keys], 'campus': destination_campus,
+                'campuses': sorted({item['campus_key'] for item in catalog[0]}), 'buildings': buildings,
+                'needs_count': any(row.get('student_count') is None for _, row, _, _ in sessions),
+                'rooms': [], 'period_rooms': {}, 'validation_issues': {}, 'overlapping_sources': [],
+            })
+        if not any(item['key'] == building and (not floor or floor in item['floors']) for item in buildings):
+            raise ValueError('Choose a building and floor on the destination campus.')
+    if bulk:
+        buildings = destination_filters(catalog, destination_campus)
+        if not keep_schedule or (not building and action != 'preview') or (
+            building and not any(item['key'] == building for item in buildings)
+        ):
+            raise ValueError('Choose a building on the destination campus.')
+        if action in ('validate_bulk', 'save') and split is None:
+            raise ValueError('Assign a destination classroom to every selected period.')
+    if split is not None and (flow != 'timetable' or action not in ('save', 'validate_bulk') or not isinstance(split, dict)
                               or set(split) != set(keys) or any(not isinstance(value, str) or not value
                                                                for value in split.values())):
         raise ValueError('Assign a destination classroom to every selected period.')
@@ -860,13 +1043,7 @@ def selected_transfer(request, params, catalog, campus, now):
                     raise ValueError(overlap)
                 break
     days = sorted({item[0] for item in sessions})
-    schedules, cache = {}, {}
-    for day in days:
-        term = cu.get_current_semester(day)
-        key = (term, day - timedelta(days=day.weekday()))
-        if key not in cache:
-            cache[key] = cu._load_timetable(term, catalog[1], catalog[2], week_start=day)
-        schedules[day] = cache[key]
+    schedules = transfer_week_schedules(catalog, days) if not changed_schedule or action == 'destination_schedule' else {}
     plan = (flow, days[0], days[-1], sessions, schedules, None)
     source = sessions[0][1]
     known_count = max((row.get('student_count') or 0 for _, row, _, _ in sessions), default=0)
@@ -902,13 +1079,21 @@ def selected_transfer(request, params, catalog, campus, now):
         review = keep_schedule or params.get('explicit_destination') is True
         review_rooms = {} if review and not keep_schedule else None
         review_issues = {} if review else None
-        per_period = {} if flow == 'timetable' and len(keys) > 1 and not review else None
+        period_issues = {} if bulk else None
+        overlapping_sources = []
+        per_period = {} if bulk or individual_rooms or (flow == 'timetable' and len(keys) > 1 and not review) else None
+        if bulk and not building:
+            return JsonResponse({'periods': [display(key) for key in keys], 'campus': destination_campus,
+                                 'campuses': campuses, 'buildings': buildings, 'needs_count': needs_count,
+                                 'validation_issues': {}, 'period_rooms': {}, 'rooms': []})
         if changed_schedule:
             assigned, destinations, conflicts = reschedule_plan(
                 params, catalog, keys, chosen, room, now, period_rooms=per_period, review_rooms=review_rooms,
-                review_issues=review_issues,
+                review_issues=review_issues, overlapping_sources=overlapping_sources, period_issues=period_issues,
             )
-            if per_period is not None:
+            if bulk or individual_rooms:
+                overlap = ''
+            elif per_period is not None:
                 try:
                     validate_assignments(keys, chosen, assigned, dict.fromkeys(keys, ''), True)
                 except ValueError as error:
@@ -941,19 +1126,39 @@ def selected_transfer(request, params, catalog, campus, now):
             available_keys = {item['key'] for item in destinations}
             destinations = [{**item, 'available': key in available_keys} for key, item in review_rooms.items()]
         available_rooms = [item for item in destinations if item['capacity'] is None or item['capacity'] >= known_count]
+        if scoped_preview:
+            if not floor:
+                capacities = {}
+                for item in available_rooms:
+                    current, capacity = capacities.get(item['floor'], 0), item['capacity']
+                    capacities[item['floor']] = None if current is None or capacity is None else max(current, capacity)
+                return JsonResponse({'floor_capacities': capacities, 'validation_issues': review_issues or {},
+                                     'source_capacities': source_capacities})
+            # Include conflict-free rooms below the headcount for capacity comparisons.
+            # The client marks them unavailable to select, and save still validates the capacity.
+            room_options = {key: item for choices in per_period.values() for key, item in choices.items()}
+            return JsonResponse({
+                'room_options': room_options,
+                'room_keys': [item['key'] for item in available_rooms],
+                'period_room_keys': {key: list(choices) for key, choices in per_period.items()},
+                'validation_issues': review_issues or {},
+                'source_capacities': source_capacities,
+            })
         destination_campus = params.get('destination_campus') or room['campus_key']
         return JsonResponse({'periods': [display(key) for key in keys],
                              'campus': destination_campus, 'campuses': campuses,
                              'buildings': destination_filters(catalog, destination_campus) if keep_schedule else [],
                              'today': now.date().isoformat(),
                              'schedule_warning': overlap,
+                             'overlapping_sources': overlapping_sources,
                              'validation_issues': review_issues or {},
+                             'period_issues': period_issues or {},
                              'conflicts': conflicts or [], 'period_rooms': period_options,
                              'needs_count': needs_count, 'rooms': available_rooms})
-    if params.get('action') != 'save':
+    if action != 'save' and not split_review:
         raise ValueError('Choose a transfer action.')
     reason, remarks = params.get('reason'), params.get('remarks', '')
-    if reason not in REASONS or not isinstance(remarks, str) or len(remarks) > 1000:
+    if action == 'save' and (reason not in REASONS or not isinstance(remarks, str) or len(remarks) > 1000):
         raise ValueError('Choose a reason and enter up to 1,000 characters of remarks.')
     if reason == 'Other' and not remarks.strip():
         raise ValueError('Enter remarks when choosing Other.')
@@ -965,13 +1170,23 @@ def selected_transfer(request, params, catalog, campus, now):
                 params, catalog, keys, chosen, room, now, period_rooms=per_period,
             )
             conflicts_by_room = {item['room']: item['periods'] for item in conflicts}
+            assignment_issues = {}
+            floor = params.get('destination_floor')
             for key, destination_key in split.items():
-                if destination_key not in per_period[key]:
+                option = per_period[key].get(destination_key)
+                if (not option or (building and option['building'] != building)
+                        or (floor and option['floor'] != floor)):
                     day, start, end = assigned[key]
                     target = catalog[1].get(destination_key)
                     reasons = conflicts_by_room.get(location_label(target), []) if target else []
-                    raise ValueError(f'{day:%d %b %Y}, {start:%H:%M}–{end:%H:%M}: destination unavailable. '
-                                     + '\n'.join(reasons))
+                    message = (f'{day:%d %b %Y}, {start:%H:%M}–{end:%H:%M}: destination unavailable. '
+                               + '\n'.join(reasons))
+                    if not (bulk or individual_rooms):
+                        raise ValueError(message)
+                    assignment_issues[key] = message
+            if assignment_issues:
+                return JsonResponse({'error': 'Some destinations are no longer available.',
+                                     'assignment_errors': assignment_issues}, status=400)
         else:
             assigned = {key: (day, start, end) for key, (day, _, start, end, _) in zip(keys, chosen)}
             per_period = {}
@@ -994,14 +1209,25 @@ def selected_transfer(request, params, catalog, campus, now):
             assigned = {key: (day, start, end) for key, (day, _, start, end, _) in zip(keys, chosen)}
             destination = plan_destinations(catalog, source, plan, destination_key)[0]
         destinations_by_period = dict.fromkeys(keys, destination)
+    capacity_issues = {}
     for key, (day, row, start, _, _) in zip(keys, chosen):
         capacity = destinations_by_period[key]['capacity']
         required = row.get('student_count')
+        label = f'{row["subject_code"]} {row["subject_name"]}, {day:%d %b %Y}, {start:%H:%M}'
         if required is None and (type(count) is not int or not 1 <= count <= 99999):
-            raise ValueError(f'{day:%d %b %Y}, {start:%H:%M}: enter the highest class headcount.')
-        if capacity is not None and (required if required is not None else count) > capacity:
-            raise ValueError(f'{day:%d %b %Y}, {start:%H:%M}: choose a classroom with enough seats for every selected period.')
+            raise ValueError(f'{label}: enter the highest class headcount.')
+        if (bulk and capacity is None) or (capacity is not None and (required if required is not None else count) > capacity):
+            if not (bulk or individual_rooms):
+                raise ValueError(f'{label}: choose a classroom with enough seats for every selected period.')
+            capacity_issues[key] = 'Choose a classroom with enough verified seats.'
+    if capacity_issues:
+        return JsonResponse({'error': 'Some destinations do not have enough verified seats.',
+                             'assignment_errors': capacity_issues}, status=400)
+    if action == 'validate_bulk':
+        return JsonResponse({'valid': True, 'source_capacities': source_capacities})
     destination_keys = {item['key'] for item in destinations_by_period.values()}
+    if maintenance and room['key'] in destination_keys:
+        raise ValueError('Choose a destination outside the original classroom scheduled for maintenance.')
     actor = request.user.get_full_name() or request.user.get_username()
     all_dates = days + [day for day, _, _ in assigned.values()]
     group = ClassroomTransferRequest.objects.create(
@@ -1031,6 +1257,7 @@ def selected_transfer(request, params, catalog, campus, now):
                 'student_count': row.get('student_count') or count,
                 'new_date': new_day.isoformat(), 'new_start': new_start.isoformat(), 'new_end': new_end.isoformat(),
                 'original_semester': booking.semester_flag, 'original_duration': booking.duration_hours,
+                'department': booking.requester_department,
                 'from_room': original['key'], 'to_room': destination_key,
                 'original': location_label(original), 'destination': destination['label'],
             })
@@ -1061,9 +1288,24 @@ def selected_transfer(request, params, catalog, campus, now):
     if booking_sessions:
         group.data['booking_sessions'] = booking_sessions
         group.save(update_fields=['data', 'updated_at'])
+    maintenance_id = save_linked_maintenance(maintenance, group, catalog, request.user) if maintenance else None
+    if role(request.user) in CLASSROOM_OPERATOR_ROLES:
+        from .classroom_email import transfer_email
+        from .room_transfer_history import session
+
+        periods = booking_sessions + [session(item) for item in group.occurrences.all()]
+        transfer_email(f'group:{group.pk}', request.user, '. '.join(filter(None, (reason, remarks))), periods)
+        if maintenance_id:
+            from .classroom_email import maintenance_email
+            from .models import ClassroomMaintenance
+
+            maintenance_email(ClassroomMaintenance.objects.get(pk=maintenance_id), request.user, periods, catalog[1])
     subjects = {(row['subject_code'] or row['subject_name']) for _, row, _, _ in sessions}
-    destination_label = destination['label'] if len(destination_keys) == 1 else f'{len(destination_keys)} classrooms'
-    return JsonResponse({'message': f'{len(chosen)} selected periods moved to {destination_label}.',
+    destination_label = destinations_by_period[keys[0]]['label'] if len(destination_keys) == 1 else f'{len(destination_keys)} classrooms'
+    message = f'{len(chosen)} selected periods moved to {destination_label}.'
+    if maintenance_id:
+        message += f' Maintenance #{maintenance_id} scheduled.'
+    return JsonResponse({'message': message, 'maintenance_id': maintenance_id, 'transfer_id': group.pk,
                          'destination': target['room_code'] if len(destination_keys) == 1 else '',
                          'destination_count': len(destination_keys), 'period_count': len(chosen), 'date_count': len(days),
                          'subject': next(iter(subjects)) if len(subjects) == 1 else '',
@@ -1147,6 +1389,8 @@ def running_transfer(request):
         reason, remarks = payload.get('reason'), payload.get('remarks', '')
         if reason not in REASONS:
             raise ValueError('Select a transfer reason.')
+        if reason in TRANSFER_REASONS:
+            raise ValueError('Open Room Transfer from the classroom timetable to schedule linked maintenance.')
         if not isinstance(remarks, str) or len(remarks) > 1000:
             raise ValueError('Remarks must be 1,000 characters or fewer.')
         remarks = remarks.strip()
@@ -1195,6 +1439,7 @@ def running_transfer(request):
                     data={'scope': scope, 'label': details['label'], 'session_count': len(sessions),
                           'reason': reason, 'remarks': remarks, 'window': details['window']},
                 )
+            saved_transfers = []
             for index, (session_day, session, begin, finish) in enumerate(sessions):
                 reserve = window if index == 0 and window else (None, None)
                 transfer = ClassroomTransfer.objects.create(
@@ -1208,10 +1453,20 @@ def running_transfer(request):
                     purpose=reason, remarks=remarks, transferred_by=request.user, transferred_by_role=user_role,
                     transferred_by_label=actor, student_count=session.get('student_count') or (count if len(sessions) == 1 else None),
                 )
+                saved_transfers.append(transfer)
+            if user_role in CLASSROOM_OPERATOR_ROLES:
+                from .classroom_email import transfer_email
+                from .room_transfer_history import session as transfer_session
+
+                event = f'group:{group.pk}' if group else f'occurrence:{transfer.pk}'
+                transfer_email(event, request.user, '. '.join(filter(None, (reason, remarks))),
+                               [transfer_session(item) for item in saved_transfers])
         return JsonResponse({'id': transfer.pk, 'message': (
             f'{transfer.subject_code} moved from Room {source["room_code"]} to Room {destination["code"]}.'
             if len(sessions) == 1 else f'{len(sessions)} {transfer.subject_code} sessions moved to Room {destination["code"]}.'
         )})
+    except MaintenanceDetailsError as error:
+        return JsonResponse({'error': str(error), 'maintenance_errors': error.fields}, status=400)
     except DestinationAvailabilityError as error:
         return JsonResponse({'error': str(error), 'validation_issues': error.issues}, status=400)
     except (ValueError, OverflowError) as error:

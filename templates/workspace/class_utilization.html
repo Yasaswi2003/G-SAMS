@@ -2,16 +2,16 @@
 {% load static %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-31">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-32">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-14">
-<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-49">
+<link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-15">
+<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-50">
 <link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=17">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-67">
-{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=57">{% endif %}
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-73">
+{% if maintenance_operator %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=81">{% endif %}
 {% if not timetable_layout or timetable_layout == 'base.html' %}<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">{% endif %}
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -117,7 +117,7 @@
 {% if selected_booking %}<div class="cu-booking-focus" role="note"><i class="bx bx-calendar-check"></i><div><strong>Selected booking: {{ selected_booking.building_name }} / {{ selected_booking.room_code }}</strong><br>{{ selected_booking.booking_date|date:'d M Y' }} &middot; {{ selected_booking.from_time|time:'H:i' }} &ndash; {{ selected_booking.to_time|time:'H:i' }} &middot; {{ selected_booking.get_status_display }}<br><small>The outlined period is your selected booking. The full Monday-Friday timetable for that week is shown below.</small></div></div>{% endif %}
 {% if selected_maintenance %}<div class="cu-booking-focus" role="note"><i class="bx bx-wrench" aria-hidden="true"></i><div><strong>Selected maintenance period</strong><br>{{ selected_maintenance.date|date:'d M Y' }} &middot; {{ selected_maintenance.start|time:'H:i' }} &ndash; {{ selected_maintenance.end|time:'H:i' }} &middot; {{ selected_maintenance.maintenance.get_state_display }}<br><small>The outlined period is the selected maintenance schedule.</small></div></div>{% endif %}
     <!-- Panel for Weekly Timetable -->
-    <section class="cu-panel" aria-label="Weekly timetable"{% if transfer_picker %} data-rt-timetable data-rt-room="{{ selected_room_key }}" data-rt-campus="{{ selected_campus }}" data-rt-week-start="{{ week_start|date:'Y-m-d' }}"{% endif %}{% if booking_role == 'ADMIN' and selected_room_key and not maintenance_picker and not transfer_destination_view %} data-cm-region data-cm-mode="timetable" data-campus="{{ selected_campus }}" data-building="{{ selected_building }}" data-building-label="{{ maintenance_building_label }}" data-floor="{{ selected_floor }}" data-room="{{ selected_room_key }}" data-room-label="{{ maintenance_room.room_name }}" data-date="{{ selected_date }}" data-today="{{ today_iso }}"{% endif %}>
+    <section class="cu-panel{% if selected_room_key %} cu-room-timetable{% endif %}" aria-label="Weekly timetable"{% if transfer_picker %} data-rt-timetable data-rt-room="{{ selected_room_key }}" data-rt-campus="{{ selected_campus }}" data-rt-week-start="{{ week_start|date:'Y-m-d' }}"{% endif %}{% if maintenance_operator and selected_room_key and not maintenance_picker and not transfer_destination_view %} data-cm-region data-cm-mode="timetable" data-campus="{{ selected_campus }}" data-building="{{ selected_building }}" data-building-label="{{ maintenance_building_label }}" data-floor="{{ selected_floor }}" data-room="{{ selected_room_key }}" data-room-label="{{ maintenance_room.room_name }}" data-date="{{ selected_date }}" data-today="{{ today_iso }}"{% endif %}>
         <div class="cu-panel-head cu-room-timetable-head">
             <div class="cu-room-timetable-heading">
                 {% if transfer_history_view or transfer_destination_view %}
@@ -154,7 +154,7 @@
                 <a class="cu-button cu-button-primary" href="{{ back_to_classrooms_url }}" data-cm-exit{% if timetable_popup %} data-timetable-back{% endif %}>Back to Classrooms</a>
                 <a class="cu-button cu-button-secondary" href="{{ export_url }}" id="cuExport"><i class="bx bx-download"></i> Download Excel</a>
                 {% if selected_room_key and not revision_popup %}
-                {% if booking_role == 'ADMIN' or booking_role == 'DOI' %}
+                {% if maintenance_operator %}
                 {% include 'workspace/classroom_actions.html' with room_timetable=True %}
                 {% endif %}
                 {% endif %}
@@ -162,7 +162,7 @@
             </div>
         </div>
         <p id="cuExportError" class="cu-calendar-missing" role="alert" hidden>The timetable download failed. Please try again.</p>
-        {% if booking_role == 'ADMIN' and selected_room_key and not maintenance_picker and not transfer_history_view and not transfer_destination_view %}{% include 'workspace/maintenance_selection_bar.html' %}{% endif %}
+        {% if maintenance_operator and selected_room_key and not maintenance_picker and not transfer_history_view and not transfer_destination_view %}{% include 'workspace/maintenance_selection_bar.html' %}{% endif %}
         {% if transfer_picker %}
         {% include 'workspace/maintenance_selection_bar.html' with transfer_selection=True transfer_timetable=True %}
         {% endif %}
@@ -237,7 +237,7 @@
     </section>
 {% endif %}
 </main>
-{% if booking_role == 'ADMIN' and not maintenance_picker and not transfer_history_view %}{% include 'workspace/maintenance_planner.html' %}{% endif %}
+{% if maintenance_operator and not maintenance_picker and not transfer_history_view %}{% include 'workspace/maintenance_planner.html' %}{% endif %}
 
 {% if not timetable_popup and not revision_popup and floor_cards and not selected_classroom or not timetable_popup and not revision_popup and classroom_cards and not selected_classroom %}
 <dialog class="cu-timetable-modal" id="cuTimetableModal" aria-label="Weekly Timetable">
@@ -246,6 +246,11 @@
         <button class="cu-timetable-close" type="button" aria-label="Close weekly timetable" autofocus>&times;</button>
     </div>
     <iframe title="Weekly Timetable"></iframe>
+    <div class="cu-timetable-load-error" data-timetable-load-error hidden>
+        <p role="alert">The timetable could not load in the drawer.</p>
+        <button type="button" class="cu-button cu-button-primary" data-timetable-retry>Try again</button>
+        <a class="cu-button" data-timetable-open>Open timetable directly</a>
+    </div>
 </dialog>
 {% endif %}
 
@@ -270,12 +275,12 @@
 <script defer src="{% static 'js/room_transfer_history.js' %}?v=10"></script>
 {% endif %}
 {{ booking_room_catalog_json|json_script:"cuBookingRoomCatalog" }}
-{% if not maintenance_picker and not revision_popup and not transfer_history_view %}{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}
+{% if not maintenance_picker and not revision_popup and not transfer_history_view %}{% if maintenance_operator %}
     {% include 'workspace/running_transfer_selection.html' %}
-    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=62"></script>
+    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=87"></script>
 {% endif %}{% endif %}
 
-<script src="{% static 'js/classroom_booking.js' %}?v=revision-14"></script>
+<script src="{% static 'js/classroom_booking.js' %}?v=revision-15"></script>
 <script src="{% static 'js/booking_live.js' %}?v=5"></script>
 <script>
 (function () {
@@ -411,11 +416,27 @@
     const timetableModal = document.getElementById('cuTimetableModal');
     if (timetableModal) {
         const frame = timetableModal.querySelector('iframe');
-        let classroomLink, timetableRoomKey, stopLoading;
+        const loadError = timetableModal.querySelector('[data-timetable-load-error]');
+        const directLink = loadError.querySelector('[data-timetable-open]');
+        let classroomLink, timetableRoomKey, timetableUrl, stopLoading;
         let transferChanged = false;
         window.addEventListener('room-transfer:saved', () => { transferChanged = true; });
+        function showTimetableLoadError() {
+            if (!timetableModal.open || !timetableUrl) return;
+            stopLoading?.();
+            frame.hidden = true;
+            loadError.hidden = false;
+            loadError.querySelector('[data-timetable-retry]').focus();
+        }
         function updateRoomHeader() {
-            const metric = frame.contentDocument?.querySelector('[data-popup-room-key]')?.dataset;
+            if (!timetableModal.open || !timetableUrl) return;
+            const documentInFrame = frame.contentDocument;
+            if (documentInFrame?.URL === 'about:blank') return;
+            const metric = documentInFrame?.querySelector('[data-popup-room-key]')?.dataset;
+            if (!metric && (!documentInFrame || documentInFrame.URL.startsWith('chrome-error:'))) {
+                showTimetableLoadError();
+                return;
+            }
             if (!metric || !classroomLink) return;
             frame.contentDocument.querySelector('.cu-popup-page')?.classList.add('cu-embedded-timetable');
             const room = classroomLink.dataset;
@@ -430,7 +451,15 @@
                 }
             }
         }
+        function loadTimetable() {
+            stopLoading?.();
+            loadError.hidden = true;
+            frame.hidden = false;
+            stopLoading = BookingLoading.loadFrame(frame, timetableUrl.href);
+        }
         frame.addEventListener('load', updateRoomHeader);
+        frame.addEventListener('error', showTimetableLoadError);
+        loadError.querySelector('[data-timetable-retry]').addEventListener('click', loadTimetable);
         timetableModal.querySelector('button').addEventListener('click', () => timetableModal.close());
         timetableModal.addEventListener('close', () => {
             stopLoading?.();
@@ -438,6 +467,7 @@
                 try { sessionStorage.removeItem('maintenance-selection:' + timetableRoomKey); }
                 catch { /* Storage is optional. */ }
             }
+            timetableUrl = undefined;
             frame.removeAttribute('src');
             classroomLink?.focus({preventScroll: true});
             if (transferChanged) reloadSchedule();
@@ -464,17 +494,15 @@
                 timetableRoomKey = url.searchParams.get('room');
                 url.searchParams.set('timetable_popup', '1');
                 if (document.documentElement.hasAttribute('data-rt-active')) url.searchParams.set('transfer', 'running');
+                timetableUrl = url;
+                directLink.href = url.href;
                 frame.title = `Weekly Timetable â€” ${link.dataset.roomLabel}`;
                 timetableModal.querySelector('[data-drawer-room]').textContent = `Room ${link.dataset.roomLabel}`;
                 timetableModal.showModal();
-                stopLoading = BookingLoading.loadFrame(frame, url.href);
+                loadTimetable();
             });
         });
     }
-    document.querySelectorAll('.cu-floor-manage').forEach(link => {
-        link.addEventListener('click', event => event.stopPropagation());
-    });
-
     const enclosingModal = window.frameElement?.closest('#cuTimetableModal');
     if (enclosingModal) {
         document.querySelector('[data-timetable-back]')?.addEventListener('click', event => {
@@ -632,8 +660,9 @@
             const ds=el.dataset,indexes=JSON.parse(ds.freeRoomIndexes||'[]');
             const bookingRole = '{{ booking_role|escapejs }}';
             const assignedCampus = '{{ request.user.campus|default_if_none:""|escapejs }}'.trim().toUpperCase();
+            const campusKey = value => ({VIZAG:'VSP',VISAKHAPATNAM:'VSP',HYDERABAD:'HYD',BENGALURU:'BLR',BANGALORE:'BLR'}[value.trim().toUpperCase()] || value.trim().toUpperCase());
             const eligible=indexes.map(i=>roomCatalog[i]).filter(room => room && (
-                !['HOI','HOD'].includes(bookingRole) || room.campus.trim().toUpperCase() === assignedCampus
+                bookingRole !== 'HOI' || !assignedCampus || campusKey(room.campus) === campusKey(assignedCampus)
             ));
             if (!eligible.length) return;
             if(revisionContext){ClassroomBooking.open({rooms:eligible,initial:{...revisionContext.fields,room_key:eligible[0]?.key||'',booking_date:ds.date,from_time:ds.start},role:'TEACHER',mode:'edit',respond:true,extended:true,selectOnly:true,bookingId:revisionContext.booking_id,revision:revisionContext.revision,revisionToken:revisionContext.token,submitUrl:"{% url 'booking_revision_select' %}",availabilityUrl:"{% url 'classroom_availability' %}",onBackToForm:revisionFrame&&containingDialog?()=>containingDialog.close():null,onSelection:async result=>{const selected=result.selection;revisionContext.selection=selected;revisionContext.fields={...revisionContext.fields,...selected};if(revisionFrame){revisionFrame.dispatchEvent(new CustomEvent('revision-slot-selected',{detail:selected}));return;}const response=await Swal.fire({icon:'success',title:'Replacement slot selected',text:selected.room_name+' / '+selected.booking_date+' / '+selected.from_time+' - '+selected.to_time+'. Return to Booking Revision to review and resubmit.',confirmButtonText:'Back to Your Form',showCancelButton:true,cancelButtonText:'Stay on timetable',buttonsStyling:false,customClass:{actions:'cu-revision-selection-actions',confirmButton:'cu-button cu-button-primary',cancelButton:'cu-button cu-button-secondary'}});if(response.isConfirmed){const target=enclosingModal ? window.parent : window;target.BookingLoading.navigate(()=>target.location.assign(result.return_url));}else reloadSchedule();}});return;}

@@ -11,8 +11,9 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from . import class_utilization as cu
-from .booking_workflow import audit, lock_bookings, role
-from .classroom_transfer import availability, local_now, location_label, transfer_access
+from .booking_workflow import CLASSROOM_OPERATOR_ROLES, audit, lock_bookings, role
+from .classroom_email import operational_email
+from .classroom_transfer import availability, faculty_details, local_now, location_label, transfer_access
 from .classroom_transfer_requests import audit as transfer_audit
 from .models import ClassroomBooking, ClassroomTransfer, ClassroomTransferRequest
 from .running_transfer import campus_code
@@ -36,7 +37,7 @@ def session(item):
 
 
 def allowed(user, campus):
-    return role(user) == 'ADMIN' or (
+    return role(user) in ('ADMIN', 'HOI') or (
         role(user) == 'DOI' and bool(user.campus) and campus_code(user.campus) == campus_code(campus)
     )
 
@@ -75,9 +76,13 @@ def selected_transfer(request, kind, pk):
     else:
         raise Http404
     campuses = {campus_code(key.split('|')[0]) for key in (period['from_room'], period['to_room'])}
-    if role(request.user) != 'ADMIN' and (
+    if role(request.user) not in ('ADMIN', 'DOI', 'HOI', 'HOD'):
+        raise Http404
+    if role(request.user) == 'DOI' and (
         not request.user.campus or campus_code(request.user.campus) not in campuses
     ):
+        raise Http404
+    if role(request.user) == 'HOD' and not department_periods(request.user, [period]):
         raise Http404
     return transfer, group, period
 
@@ -122,11 +127,19 @@ def transfer_details(request, kind, pk):
                 class_label = ' · '.join(filter(None, (selected['course_code'] or selected['branch_code'],
                                                        selected['batch'], ', '.join(sections) or selected['section'])))
                 student_count = student_count or selected.get('student_count')
+    faculty_contact = {}
+    if faculty_id:
+        try:
+            faculty_contact = faculty_details(faculty_id)
+        except (DatabaseError, ValueError):
+            pass
     related_periods = []
     if group:
         related_periods = [session(item) for item in group.occurrences.select_related('withdrawn_by')
                            .exclude(destination_room_key='')]
         related_periods += group.data.get('booking_sessions', []) + group.data.get('withdrawn_sessions', [])
+    if role(request.user) == 'HOD':
+        related_periods = department_periods(request.user, related_periods)
     related_periods = [
         {**item, 'day': date.fromisoformat(item['date']), 'begin': time.fromisoformat(item['start']),
          'finish': time.fromisoformat(item['end']),
@@ -136,7 +149,7 @@ def transfer_details(request, kind, pk):
         for item in sorted(related_periods, key=lambda item: (item['date'], item['start']))
     ]
     return render(request, 'workspace/transfer_occurrence_details.html', {
-        'period': period, 'faculty_id': faculty_id, 'class_label': class_label, 'student_count': student_count,
+        'period': period, 'faculty_id': faculty_id, 'faculty_contact': faculty_contact, 'class_label': class_label, 'student_count': student_count,
         'original': location_label(original) if original else period['original'],
         'destination': location_label(destination) if destination else period['destination'],
         'original_room': original, 'destination_room': destination, 'related_periods': related_periods,
@@ -153,8 +166,8 @@ def transfer_details(request, kind, pk):
         'actor': actor, 'actor_name': actor_name or (actor.get_full_name() or actor.get_username() if actor else ''),
         'actor_role': actor_role, 'performed': performed, 'reason': reason, 'remarks': remarks,
         'history_url': f"{reverse('room_transfer_history')}?open={history_id}#{history_id}"
-        if allowed(request.user, period['from_room'].split('|')[0]) else '',
-        'withdraw_url': withdraw_url if allowed(request.user, period['from_room'].split('|')[0])
+        if role(request.user) == 'HOD' or allowed(request.user, period['from_room'].split('|')[0]) else '',
+        'withdraw_url': withdraw_url if role(request.user) in CLASSROOM_OPERATOR_ROLES and allowed(request.user, period['from_room'].split('|')[0])
         and not period.get('withdrawn') and upcoming(period, local_now()) else '',
     })
 
@@ -172,7 +185,7 @@ def destination_timetable(request, kind, pk):
     booking_periods = [item for item in (group.data.get('booking_sessions', []) if group else [])
                        if not item.get('withdrawn') and item['to_room'] == selected['to_room']]
     bookings = {booking.pk: booking for booking in ClassroomBooking.objects.filter(
-        pk__in=[item['booking_id'] for item in booking_periods], is_active=True, status='confirmed',
+        pk__in=[item['booking_id'] for item in booking_periods], is_active=True, status__in=('confirmed', 'hod_approved'),
     )}
     for item in booking_periods:
         booking = bookings.get(item['booking_id'])
@@ -181,6 +194,8 @@ def destination_timetable(request, kind, pk):
                             item['to_room'], item.get('new_date', item['date']),
                             item.get('new_start', item['start']), item.get('new_end', item['end'])):
             periods.append(item)
+    if role(request.user) == 'HOD':
+        periods = department_periods(request.user, periods)
     selected_id = ('transfer_id', transfer.pk) if transfer else ('booking_id', selected['booking_id'])
     if not any(item.get(selected_id[0]) == selected_id[1] for item in periods):
         raise Http404('The transferred class is no longer active.')
@@ -231,12 +246,28 @@ def history_room(key, label):
     return {'name': f'Room {number}' if number else label, 'location': ' · '.join(filter(None, (campus, building)))}
 
 
+def department_periods(user, periods):
+    from .classroom_email import faculty_departments
+
+    department = (user.dept_code or '').strip().casefold()
+    if not department or not user.campus:
+        return []
+    mapping = faculty_departments(item.get('faculty_id') for item in periods if not item.get('department'))
+    return [item for item in periods
+            if campus_code(item['from_room'].split('|')[0]) == campus_code(user.campus)
+            and (item.get('department') or mapping.get(str(item.get('faculty_id', '')).strip(), '')).strip().casefold() == department]
+
+
 def entry(request, now, periods, copies, group=None):
     data = group.data if group else {}
     first = copies[0] if copies else None
     actor = group.initiated_by if group else None
     campus = group.campus if group else periods[0]['from_room'].split('|')[0]
-    if not allowed(request.user, campus):
+    if role(request.user) == 'HOD':
+        periods = department_periods(request.user, periods)
+        if not periods:
+            return None
+    elif not allowed(request.user, campus):
         return None
     entry_id = f'transfer-group-{group.pk}' if group else f'transfer-single-{first.pk}'
     return_query = request.GET.copy()
@@ -258,7 +289,7 @@ def entry(request, now, periods, copies, group=None):
             'history_query': return_query.urlencode(),
         })
         withdraw_url = ''
-        if not item.get('withdrawn') and upcoming(item, now):
+        if role(request.user) in CLASSROOM_OPERATOR_ROLES and not item.get('withdrawn') and upcoming(item, now):
             if item.get('transfer_id'):
                 withdraw_url = reverse('withdraw_room_transfer', args=('occurrence', item['transfer_id']))
             elif item.get('booking_id') and group:
@@ -268,17 +299,21 @@ def entry(request, now, periods, copies, group=None):
             withdrawn_at = datetime.fromisoformat(withdrawn_at)
         original_day = date.fromisoformat(item['date'])
         results.append({**item, 'view': view, 'day': original_day, 'withdraw_url': withdraw_url,
+                        'session_expired': not item.get('withdrawn') and not upcoming(item, now),
                         'timing_changed': (item['start'], item['end']) != (start, end),
                         'date_changed': original_day != day,
                         'new_day': day, 'new_timing': f'{start[:5]}–{end[:5]}',
                         'withdrawn_at': withdrawn_at,
                         'timing': f"{item['start'][:5]}–{item['end'][:5]}"})
-    active_count = sum(not item.get('withdrawn') for item in periods)
+    active_count = sum(not item.get('withdrawn') and not item['session_expired'] for item in results)
+    expired_count = sum(item['session_expired'] for item in results)
+    withdrawn_count = sum(bool(item.get('withdrawn')) for item in results)
     eligible = [period for period in results if period['withdraw_url']]
     bulk_url = ''
     if eligible:
         bulk_url = reverse('withdraw_room_transfer', args=('group', group.pk)) if group else eligible[0]['withdraw_url']
-    status = 'Withdrawn' if not active_count else 'Active' if active_count == len(periods) else 'Partly active'
+    status = ('Withdrawn' if withdrawn_count == len(results) else 'Session expired' if not active_count
+              else 'Active' if active_count == len(results) else 'Partly active')
     return {
         'id': entry_id, 'expanded': request.GET.get('open') == entry_id or entry_id in request.GET.getlist('expanded'),
         'at': group.confirmed_at if group else first.transferred_at, 'sessions': results,
@@ -288,6 +323,7 @@ def entry(request, now, periods, copies, group=None):
         or (actor.get_full_name() or actor.get_username() if actor else ''),
         'role': data.get('transferred_by_role') or (first.transferred_by_role if first else ''),
         'label': data.get('label'), 'withdrawn': not active_count, 'active_count': active_count,
+        'expired_count': expired_count,
         'status': status, 'sources': list(sources.values()), 'destinations': list(destinations.values()),
         'split_route': len(sources) > 1 or len(destinations) > 1,
         'first_day': results[0]['day'], 'last_day': results[-1]['day'],
@@ -314,11 +350,13 @@ def matches(entry, filters):
     return False
 
 
-@transfer_access
+@login_required
 @require_GET
 def history(request):
+    if role(request.user) not in ('ADMIN', 'DOI', 'HOI', 'HOD'):
+        raise Http404
     filters = {name: request.GET.get(name, '').strip() for name in
-               ('q', 'start', 'end', 'from_room', 'to_room', 'subject', 'person', 'role')}
+               ('q', 'start', 'end', 'from_room', 'to_room', 'subject', 'person', 'role', 'status')}
     now = local_now()
     entries = []
     groups = ClassroomTransferRequest.objects.filter(confirmed_at__isnull=False).select_related(
@@ -337,14 +375,48 @@ def history(request):
     entries = sorted(
         (item for item in entries if item and matches(item, filters)), key=lambda item: item['at'], reverse=True,
     )
-    query = request.GET.copy()
-    query.pop('page', None)
-    query.pop('open', None)
-    query.pop('history_scroll', None)
-    query.pop('expanded', None)
+    status_counts = {
+        'all': len(entries),
+        'active': sum(item['status'] == 'Active' for item in entries),
+        'partly_active': sum(item['status'] == 'Partly active' for item in entries),
+        'expired': sum(item['status'] == 'Session expired' for item in entries),
+        'withdrawn': sum(item['status'] == 'Withdrawn' for item in entries),
+    }
+    status_options = (
+        ('all', 'All Transfers'), ('active', 'Active'),
+        ('partly_active', 'Partly active'), ('expired', 'Session expired'), ('withdrawn', 'Withdrawn'),
+    )
+    page_query = request.GET.copy()
+    page_query.pop('page', None)
+    page_query.pop('open', None)
+    page_query.pop('history_scroll', None)
+    page_query.pop('expanded', None)
+    query = page_query.copy()
+    query.pop('status', None)
+    summary = []
+    selected_status = filters['status'] if filters['status'] in status_counts else ''
+    for key, label in status_options:
+        tab_query = query.copy()
+        if key != 'all':
+            tab_query['status'] = key
+        summary.append({'key': key, 'label': label, 'count': status_counts[key],
+                        'active': selected_status == ('' if key == 'all' else key),
+                        'url': '?' + tab_query.urlencode() if tab_query else request.path})
+    if selected_status == 'active':
+        entries = [item for item in entries if item['status'] == 'Active']
+    elif selected_status == 'partly_active':
+        entries = [item for item in entries if item['status'] == 'Partly active']
+    elif selected_status == 'expired':
+        entries = [item for item in entries if item['status'] == 'Session expired']
+    elif selected_status == 'withdrawn':
+        entries = [item for item in entries if item['status'] == 'Withdrawn']
+    paginator = Paginator(entries, 10)
+    page = request.GET.get('page')
+    if page is None and (opened := request.GET.get('open')):
+        page = next((index // paginator.per_page + 1 for index, item in enumerate(entries) if item['id'] == opened), 1)
     return render(request, 'workspace/running_transfer_history.html', {
-        'records': Paginator(entries, 25).get_page(request.GET.get('page')),
-        'filters': filters, 'page_query': query.urlencode(),
+        'records': paginator.get_page(page),
+        'filters': filters, 'page_query': page_query.urlencode(), 'transfer_summary': summary,
     })
 
 
@@ -440,7 +512,9 @@ def withdraw(request, kind, pk, booking_id=None):
             catalog = cu._load_room_catalog()
             check_original_rooms(catalog, active, periods)
             for item in booked:
-                booking = ClassroomBooking.objects.filter(pk=item['booking_id'], is_active=True, status='confirmed').first()
+                booking = ClassroomBooking.objects.filter(
+                    pk=item['booking_id'], is_active=True, status__in=('confirmed', 'hod_approved'),
+                ).first()
                 if not booking or (booking.room_key, booking.booking_date.isoformat(),
                                    booking.from_time.isoformat(), booking.to_time.isoformat()) != (
                     item['to_room'], item.get('new_date', item['date']),
@@ -472,6 +546,10 @@ def withdraw(request, kind, pk, booking_id=None):
                     for item in periods
                 ])
                 group.save()
+            event = f'transfer_withdrawal:{kind}:{pk}'
+            if booking_id is not None:
+                event = f'{event}:{booking_id}'
+            operational_email(event, 'transfer_withdrawal', request.user, '', periods)
         return JsonResponse({'message': 'Room transfer withdrawn successfully.'})
     except ValueError as error:
         return JsonResponse({'error': str(error)}, status=400)

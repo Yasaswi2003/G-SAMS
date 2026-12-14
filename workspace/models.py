@@ -465,12 +465,27 @@ class ClassroomBooking(models.Model):
 
     @property
     def management_status_label(self):
+        if self.booking_source == 'hod_request':
+            return {'pending': 'Pending DOI Approval', 'confirmed': 'Approved',
+                    'hod_rejected': 'Rejected'}.get(self.status, self.get_status_display())
         if self.status == 'pending':
             events = list(self.history.all())
             return 'Resubmitted / Pending Approval' if events and events[-1].action == 'Resubmitted' else 'Pending Approval'
         return {'hod_approved':'Approved', 'confirmed':'Confirmed', 'hod_rejected':'Rejected',
                 'admin_rejected':'Rejected', 'changes_requested':'Changes Requested',
                 'withdrawn':'Withdrawn', 'cancelled':'Cancelled'}.get(self.status, self.get_status_display())
+
+    @property
+    def tracking_status_label(self):
+        if self.status == 'confirmed' and self.booking_source in ('hod_request', 'doi_direct'):
+            from .classroom_maintenance import local_now
+
+            now = local_now()
+            if (self.booking_date, self.to_time) <= (now.date(), now.time()):
+                return 'Completed'
+            if any(entry.action == 'Room transferred' for entry in self.history.all()):
+                return 'Transferred'
+        return self.management_status_label
 
     @property
     def faculty_can_edit(self):
@@ -492,6 +507,7 @@ class ClassroomBooking(models.Model):
                 fields=('campus_code', 'room_code', 'booking_date', 'is_active'),
                 name='classbook_camp_room_date',
             ),
+            models.Index(fields=('booking_date', 'is_active', 'from_time'), name='classbook_date_active_start'),
         ]
 
     def __str__(self):
@@ -696,11 +712,18 @@ class ClassroomBookingHistory(models.Model):
 
     @property
     def previous_status_label(self):
+        if self.booking.booking_source == 'hod_request' and self.previous_status == 'pending':
+            return 'Pending DOI Approval'
         return {'confirmed':'Confirmed', 'pending':'Pending Approval'}.get(self.previous_status,
             dict(ClassroomBooking.STATUS_CHOICES).get(self.previous_status, self.previous_status or 'New request'))
 
     @property
     def new_status_label(self):
+        if self.booking.booking_source == 'hod_request':
+            return {'pending': 'Pending DOI Approval', 'confirmed': 'Approved',
+                    'hod_rejected': 'Rejected'}.get(self.new_status, self.new_status)
+        if self.booking.booking_source == 'doi_direct' and self.new_status == 'confirmed':
+            return 'Confirmed'
         return {'confirmed':'Confirmed', 'pending':'Pending Approval'}.get(self.new_status,
             dict(ClassroomBooking.STATUS_CHOICES).get(self.new_status, self.new_status))
 
@@ -771,6 +794,10 @@ class ClassroomMaintenanceReason(models.Model):
 
 
 class ClassroomMaintenance(models.Model):
+    transfer = models.OneToOneField(
+        ClassroomTransferRequest, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='linked_maintenance',
+    )
     scope = models.CharField(max_length=10, choices=[('room', 'Classroom'), ('floor', 'Entire floor'), ('building', 'Entire building')])
     campus = models.CharField(max_length=100)
     building_key = models.CharField(max_length=250)
@@ -815,3 +842,19 @@ class ClassroomMaintenanceWindow(models.Model):
     class Meta:
         ordering = ('date', 'start')
         constraints = [models.CheckConstraint(condition=models.Q(end__gt=models.F('start')), name='maintenance_window_end_after_start')]
+
+
+class ClassroomEmailDelivery(models.Model):
+    event = models.CharField(max_length=100)
+    notification_type = models.CharField(max_length=30)
+    recipient = models.EmailField()
+    subject = models.CharField(max_length=200)
+    body = models.TextField()
+    status = models.CharField(max_length=12, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+    attempted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('event', 'recipient'), name='unique_classroom_email_recipient'),
+        ]

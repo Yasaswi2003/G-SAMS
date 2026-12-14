@@ -117,6 +117,9 @@ html:has(.cu-timetable-modal[open]) { overflow: hidden; }
 .cu-drawer-stats span { color:#71867d;font-size:10px; }
 .cu-drawer-stats strong { color:#174d3e;font-size:14px; }
 .cu-timetable-modal iframe { display: block; width: 100%; flex:1; min-height:0; border: 0; }
+.cu-timetable-modal iframe[hidden], .cu-timetable-load-error[hidden] { display: none; }
+.cu-timetable-load-error { padding: 32px 20px; text-align: center; }
+.cu-timetable-load-error :is(button, a) { margin: 4px; }
 .cu-timetable-close {
     position: static;
     flex: none;
@@ -181,8 +184,6 @@ html:has(.cu-timetable-modal[open]) { overflow: hidden; }
 .cu-floor-title{font-size:16px;font-weight:700;color:#0F172A}
 .cu-floor-state{font-size:10px;font-weight:700;color:#687d77}
 .cu-floor-state-maintenance,.cu-floor-state-partial-maintenance{color:#9a650f}
-.cu-floor-manage{font-size:10px;font-weight:700;color:#007367;text-decoration:none}
-.cu-floor-manage:hover{text-decoration:underline}
 .cu-floor-count{padding:5px 9px;border-radius:20px;background:#e4ebf4;color:#475569;font-size:11px;font-weight:700}
 .cu-floor-chevron{font-size:20px;color:#475569;transition:transform .18s ease}
 .cu-floor-section[open] .cu-floor-chevron{transform:rotate(180deg)}

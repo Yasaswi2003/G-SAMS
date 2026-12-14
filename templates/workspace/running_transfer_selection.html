@@ -2,7 +2,8 @@
     <span class="rt-spinner" aria-hidden="true"></span> Preparing Room Transfer...
 </div>
 <dialog id="running-transfer" class="cm-dialog rt-transfer-details"
-        aria-labelledby="running-transfer-title" data-endpoint="{% url 'running_classroom_transfer' %}">
+        aria-labelledby="running-transfer-title" data-endpoint="{% url 'running_classroom_transfer' %}"
+        data-history-url="{% url 'room_transfer_history' %}">
     <header class="cm-dialog-head">
         <h2 id="running-transfer-title">Choose Destination Classroom</h2>
         <button type="button" class="rt-destination-close" data-rt-cancel aria-label="Cancel transfer">&times;</button>
@@ -45,28 +46,51 @@
             <fieldset class="rt-room-fields" data-rt-room-fields aria-label="Destination classroom" disabled>
                 <div class="cm-fields">
                     <label>Campus <select name="destination_campus"></select></label>
-                    <label>Building <select name="building"></select></label>
-                    <label>Floor <select name="floor"></select></label>
-                    <label>Available Classroom <select name="room" required></select></label>
+                    <label>Building
+                        <select name="building" aria-describedby="rt-building-error" required></select>
+                        <span class="rt-field-error" id="rt-building-error" role="status" hidden>
+                            <i class="bx bx-error-circle" aria-hidden="true"></i> Please select a building.
+                        </span>
+                    </label>
+                    <label>Floor
+                        <select name="floor" aria-describedby="rt-floor-error" required></select>
+                        <span class="rt-field-error" id="rt-floor-error" role="status" hidden>
+                            <i class="bx bx-error-circle" aria-hidden="true"></i> Please select a floor.
+                        </span>
+                    </label>
+                    <label>Available Classroom
+                        <select id="rt-destination-room" name="room" aria-describedby="rt-room-error" required disabled></select>
+                        <span class="rt-field-error" id="rt-room-error" role="status" hidden>
+                            <i class="bx bx-error-circle" aria-hidden="true"></i> Please select an available classroom.
+                        </span>
+                    </label>
+                    <div data-rt-headcount-group>
+                        <label class="cm-stacked-field" data-rt-headcount>Highest class headcount
+                            <input type="number" name="student_count" min="1" max="99999" step="1"
+                                   aria-describedby="rt-source-capacity-warning">
+                        </label>
+                        <p id="rt-source-capacity-warning" role="status" hidden></p>
+                        <button type="button" class="rt-capacity-edit" data-rt-capacity-edit hidden>
+                            <i class="bx bx-pencil" aria-hidden="true"></i>
+                            <span></span>
+                        </button>
+                    </div>
+                    <label>Transfer reason
+                        <select name="reason" required><option value="">Choose a reason</option>
+                            {% for reason in running_transfer_reasons %}<option>{{ reason }}</option>{% endfor %}
+                        </select>
+                    </label>
                 </div>
                 <p class="rt-room-filter-status" data-rt-room-filter-status role="status" hidden></p>
             </fieldset>
-            <div class="cm-fields rt-transfer-reason-fields">
-                <label data-rt-headcount>Highest class headcount
-                    <input type="number" name="student_count" min="1" max="99999" step="1">
-                </label>
-                <label>Transfer reason
-                    <select name="reason" required><option value="">Choose a reason</option>
-                        {% for reason in running_transfer_reasons %}<option>{{ reason }}</option>{% endfor %}
-                    </select>
-                </label>
-            </div>
             <label class="cm-stacked-field">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>
+            <p class="rt-room-filter-status" data-rt-affected hidden role="status"></p>
             <p data-rt-error role="alert" hidden></p>
             <details class="rt-conflict-details" data-rt-conflict-details hidden>
                 <summary>View conflict details</summary>
                 <p></p>
             </details>
+            <div class="rt-conflict-actions" data-rt-conflict-actions hidden></div>
         </div>
         <footer class="cm-dialog-footer cm-selection-actions cm-form-actions">
             <button type="button" data-rt-back>Back</button>
@@ -82,6 +106,18 @@
         <strong>Checking classroom availability…</strong>
         <span>Checking the selected dates and periods.</span>
     </div>
+</dialog>
+<dialog class="cm-dialog rt-room-override" data-rt-room-override aria-labelledby="rt-room-override-title">
+    <header class="cm-dialog-head"><h2 id="rt-room-override-title">Change destination classroom</h2></header>
+    <div class="cm-form-body">
+        <p data-rt-override-period></p>
+        <label class="cm-stacked-field">Available Classroom <select data-rt-override-room></select></label>
+        <p data-rt-override-status role="status" hidden></p>
+    </div>
+    <footer class="cm-dialog-footer cm-form-actions">
+        <button type="button" data-rt-override-cancel>Cancel</button>
+        <button type="button" class="cm-primary" data-rt-override-save disabled>Save</button>
+    </footer>
 </dialog>
 <dialog class="rt-progress" data-rt-progress aria-labelledby="rt-progress-title">
     <div class="rt-progress-route">

@@ -190,11 +190,14 @@ body.classroom-workspace :is(.cu-page,.bw,.ba,.bn-page,.cu-dialog,#bw-dialog,#bw
     font-family: var(--font-primary) !important;
     font-synthesis: none;
 }
-/* Navigation stays in normal page flow; it no longer floats over scrolled content. */
-body.classroom-workspace .home-section > header,
+/* Keep the site header visible while the page content scrolls. */
+body.classroom-workspace .home-section > header {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 1000;
+}
 body.classroom-workspace .home-section > header .home-content {
     position: relative !important;
-    top: auto !important;
     bottom: auto !important;
     transform: none !important;
 }

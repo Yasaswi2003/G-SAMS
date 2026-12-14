@@ -59,9 +59,165 @@
     clip-path: inset(50%);
 }
 
+/* Use the same loader inside the existing maintenance processing alert. */
+.swal2-container:has(.swal2-popup > .booking-maintenance-loader-host) {
+    background: rgb(20 54 48 / 32%);
+    backdrop-filter: blur(5px);
+}
+.swal2-popup.cm-maintenance-popup:has(> .booking-maintenance-loader-host) {
+    width: max-content !important;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow: visible;
+}
+.swal2-popup:has(> .booking-maintenance-loader-host) .swal2-html-container {
+    display: none !important;
+}
+.swal2-popup:has(> .booking-maintenance-loader-host) .swal2-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.booking-maintenance-loader-host.cm-dialog { all: unset; display: block; }
+.booking-maintenance-loader-host #booking-loading[hidden] {
+    display: grid;
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    background: transparent;
+}
+
+.swal2-popup.cm-maintenance-popup.booking-maintenance-result {
+    box-sizing: border-box;
+    width: min(440px, calc(100vw - 32px)) !important;
+    padding: clamp(16px, 5vw, 24px);
+    border: 1px solid #d6e4df;
+    border-radius: 16px;
+    background: radial-gradient(ellipse at 0 125%, #dcfce7 0 36%, transparent 37%),
+                radial-gradient(ellipse at 100% 130%, #effaf5 0 54%, transparent 55%), #fff;
+    box-shadow: 0 16px 44px rgb(15 23 42 / 18%);
+}
+.swal2-container:has(.booking-maintenance-result) { backdrop-filter: blur(4px); }
+.booking-maintenance-result .swal2-title {
+    grid-row: 2;
+    padding: 0;
+    margin: 10px 0;
+    font-size: 1.2rem;
+    color: #0e6251;
+}
+.swal2-popup.booking-maintenance-result .swal2-html-container {
+    grid-row: 3;
+    margin: 0;
+    padding: 0;
+}
+.booking-maintenance-result .swal2-actions { grid-row: 4; margin-top: 14px; }
+.booking-maintenance-timeline {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    color: #405661;
+    font-size: 12px;
+}
+.booking-maintenance-timeline li::before {
+    content: '';
+    display: block;
+    width: 8px;
+    height: 8px;
+    margin: 0 auto 5px;
+    border-radius: 50%;
+    background: #0e6251;
+}
+.booking-maintenance-timeline [aria-current="step"] { color: #0e6251; font-weight: 600; }
+.booking-maintenance-success {
+    display: block;
+    position: relative;
+    grid-area: 1 / 1 / 2 / -1;
+    width: 116px;
+    height: 120px;
+    margin: 2px auto 8px;
+}
+.booking-maintenance-success .booking-loading-gear {
+    display: block;
+    position: absolute;
+    top: 4px;
+    left: 9px;
+    width: 100px;
+    height: 100px;
+    animation: booking-loading-spin 6s linear infinite;
+}
+.booking-maintenance-success .booking-loading-gear-small {
+    top: 1px;
+    left: 3px;
+    width: 35px;
+    height: 35px;
+    animation: booking-loading-spin 3s linear infinite reverse;
+}
+.booking-maintenance-success .booking-loading-building {
+    display: block;
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    width: 108px;
+    height: 108px;
+    filter: drop-shadow(0 2px 4px rgb(0 69 62 / 55%));
+}
+@media (prefers-reduced-motion: reduce) {
+    .booking-maintenance-success .booking-loading-gear { animation: none !important; }
+}
+
+/* Maintenance (shown after Review & Submit): a green building in front of a large turning gear, with a small gear turning beside it. */
+.booking-loading-gear,
+.booking-loading-building { display: none; }
+
+.cm-dialog #booking-loading .booking-loading-mark {
+    width: 182px;
+    height: 147px;
+    border-radius: 16px;
+}
+.cm-dialog #booking-loading :is(.booking-loading-ring, .booking-loading-letter) {
+    display: none;
+}
+.cm-dialog #booking-loading .booking-loading-gear {
+    display: block;
+    position: absolute;
+    top: 5px;
+    left: 53px;
+    width: 124px;
+    height: 124px;
+    animation: booking-loading-spin 6s linear infinite;
+}
+.cm-dialog #booking-loading .booking-loading-gear-small {
+    top: 85px;
+    left: 5px;
+    width: 44px;
+    height: 44px;
+    animation: booking-loading-spin 3s linear infinite reverse;
+}
+.cm-dialog #booking-loading .booking-loading-building {
+    display: block;
+    position: absolute;
+    top: 31px;
+    left: 59px;
+    width: 111px;
+    height: 111px;
+    overflow: visible;
+    filter: drop-shadow(0 2px 4px rgb(0 69 62 / 55%));
+}
+
 @keyframes booking-loading-spin { to { transform: rotate(360deg); } }
 
 @media (prefers-reduced-motion: reduce) {
     #booking-loading:not([hidden]) { transition: none;backdrop-filter:none; }
-    .booking-loading-ring { animation: none; }
+    .booking-loading-ring, #booking-loading .booking-loading-mark .booking-loading-gear { animation: none !important; }
 }

@@ -18,14 +18,16 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from .booking_workflow import lock_bookings, role
+from .booking_workflow import CLASSROOM_OPERATOR_ROLES, lock_bookings, role
 from .models import ClassroomBooking, ClassroomMaintenance, ClassroomMaintenanceReason, ClassroomMaintenanceRoom, ClassroomMaintenanceWindow, ClassroomTransfer
 
 
+TRANSFER_REASONS = ('Projector / AC not working', 'Room maintenance')
+END_OF_DAY = time(23, 59, 59, 999000)
 DEFAULT_REASONS = (
     'Electrical Issue', 'Benches / Furniture Not Available', 'Projector Not Working',
     'Air Conditioning Not Working', 'Cleaning / Housekeeping', 'Civil Maintenance',
-    'Network / Internet Issue', 'Plumbing Issue', 'Other',
+    'Network / Internet Issue', 'Plumbing Issue', *TRANSFER_REASONS, 'Other',
 )
 SALT = 'classroom-maintenance-review'
 FLOOR_UNDO_SALT = 'classroom-maintenance-floor-undo'
@@ -50,12 +52,12 @@ def floor_undo_token(user, campus, building, floor, records, room_keys):
                   'records': records, 'rooms': sorted(room_keys)}, salt=FLOOR_UNDO_SALT, compress=True)
 
 
-def admin_only(view):
+def maintenance_access(view):
     @login_required
     @wraps(view)
     def guarded(request, *args, **kwargs):
-        if role(request.user) != 'ADMIN':
-            return HttpResponseForbidden('Only Admin can manage classroom maintenance.')
+        if role(request.user) not in CLASSROOM_OPERATOR_ROLES:
+            return HttpResponseForbidden('Classroom maintenance requires DOI or Admin access.')
         return view(request, *args, **kwargs)
     return guarded
 
@@ -72,21 +74,24 @@ def maintenance_blocks(room_key, day, start, end):
     ).exists()
 
 
-def window_map(start, end, room_keys):
+def window_map(start, end, room_keys, *, dates=None, bounds_only=False):
     """Read display windows in one query, using trusted room keys."""
     result = defaultdict(list)
     if not room_keys:
         return result
-    queryset = active_windows(start, end).filter(
-        maintenance__rooms__room_key__in=room_keys,
-    ).select_related('maintenance')
-    for window in queryset.annotate(room_key=F('maintenance__rooms__room_key')):
+    queryset = active_windows(start, end).filter(maintenance__rooms__room_key__in=room_keys)
+    if dates is not None:
+        queryset = queryset.filter(date__in=dates)
+    queryset = queryset.annotate(room_key=F('maintenance__rooms__room_key'))
+    windows = (queryset.values_list('room_key', 'date', 'start', 'end', named=True)
+               if bounds_only else queryset.select_related('maintenance'))
+    for window in windows:
         result[window.room_key, window.date].append(window)
     return result
 
 
 def available_reasons():
-    return [*DEFAULT_REASONS, *ClassroomMaintenanceReason.objects.order_by('name').values_list('name', flat=True)]
+    return list(dict.fromkeys((*DEFAULT_REASONS, *ClassroomMaintenanceReason.objects.order_by('name').values_list('name', flat=True))))
 
 
 def maintenance_status(record, now):
@@ -223,7 +228,8 @@ def parse_schedule(data, rooms, *, now, editing=False, selected_rooms=None, cap_
     for entry in selected:
         day = date.fromisoformat(entry['date'])
         key = day.weekday() if recurring else day
-        start, end = (datetime.strptime(entry[field], '%H:%M').time() for field in ('start', 'end'))
+        start = datetime.strptime(entry['start'], '%H:%M').time()
+        end = END_OF_DAY if entry['end'] == END_OF_DAY.isoformat(timespec='milliseconds') else datetime.strptime(entry['end'], '%H:%M').time()
         if start >= end:
             raise ValueError('Every maintenance end time must be after its start time.')
         rules[key].append((start,end))
@@ -305,7 +311,9 @@ def affected_bookings(affected, windows, catalog):
             result.append({'reference': booking.pk, 'date': booking.booking_date.isoformat(),
                            'start': booking.from_time.strftime('%H:%M'), 'end': booking.to_time.strftime('%H:%M'),
                            'faculty': booking.teacher_name or (booking.booked_by.get_full_name() if booking.booked_by else ''),
-                           'room': room['room_name'], 'status': booking.get_status_display(),
+                           'room': room['room_name'], 'room_key': room['key'], 'faculty_id': booking.teacher_id,
+                           'department': booking.requester_department, 'subject': booking.subject_name,
+                           'subject_code': booking.subject_code, 'status': booking.management_status_label,
                            'blocking': booking.status in ('hod_approved','confirmed'), 'on_hold': booking.status=='pending'})
     terms = {}
     transfers_by_date = defaultdict(list)
@@ -322,14 +330,19 @@ def affected_bookings(affected, windows, catalog):
         for row in cu.apply_room_transfers(terms[term], transfers_by_date[day], by_key, week_start=day):
             if day == now.date() and row['end_minutes'] <= cu._minutes(now.time()):
                 continue
-            if row['weekday']==cu.DAYS[day.weekday()] and any(row['start_minutes']<cu._minutes(end) and row['end_minutes']>cu._minutes(start) for start,end in spans):
+            if row['weekday']==cu.DAYS[day.weekday()] and any(
+                time.fromisoformat(row['exact_start']) < end and time.fromisoformat(row['exact_end']) > start
+                for start, end in spans
+            ):
                 matching_keys = {row['room_key']} if row['room_key'] else aliases.get(
                     (cu._normalise(row['campus']), cu._normalise(row['room_code'])), set(),
                 )
                 for key in sorted(matching_keys & keys):
                     result.append({'reference': 'Class', 'date': day.isoformat(), 'start': row['start_time'],
                                    'end': row['end_time'],'faculty': row['instructor_name'],'room': by_key[key]['room_name'],
-                                   'status': 'Scheduled class', 'blocking': True})
+                                   'subject': row['subject_name'], 'subject_code': row['subject_code'],
+                                   'faculty_id': row['instructor_id'], 'room_key': key,
+                                   'occurrence': row['occurrence_key'], 'status': 'Scheduled class', 'blocking': True})
     return sorted(result, key=lambda item:(item['date'],item['start'],item['room'],str(item['reference'])))
 
 
@@ -359,8 +372,104 @@ def snapshot(record):
 
 
 def history_entry(user, action, reason='', previous=None):
-    return {'action':action,'by':user.get_full_name() or user.get_username(),'at':timezone.now().isoformat(),
-            'reason':reason,'previous':previous}
+    return {'action': action, 'by': user.get_full_name() or user.get_username(),
+            'actor_id': user.get_username(), 'role': role(user), 'at': timezone.now().isoformat(),
+            'reason': reason, 'previous': previous}
+
+
+def add_maintenance_rooms(record, keys):
+    ClassroomMaintenanceRoom.objects.bulk_create(ClassroomMaintenanceRoom(maintenance=record, room_key=key) for key in keys)
+
+
+def add_maintenance_windows(record, windows):
+    ClassroomMaintenanceWindow.objects.bulk_create(
+        ClassroomMaintenanceWindow(maintenance=record, date=day, start=start, end=end) for day, start, end in windows
+    )
+
+
+class MaintenanceDetailsError(ValueError):
+    def __init__(self, fields):
+        self.fields = fields
+        super().__init__('Review the highlighted maintenance details.')
+
+
+def transfer_schedule(payload, reason, room, catalog, now, *, allow_handoff=False, require_description=True):
+    if not isinstance(payload, dict):
+        raise ValueError('Enter the maintenance start and expected completion.')
+    errors, values = {}, {}
+    for key in ('start_date', 'start_time', 'end_date', 'end_time'):
+        is_date = key.endswith('_date')
+        fmt = '%Y-%m-%d' if is_date else '%H:%M'
+        value = payload.get(key)
+        try:
+            parsed = datetime.strptime(value, fmt)
+            if (parsed.date().isoformat() if is_date else parsed.strftime(fmt)) != value:
+                raise ValueError
+            values[key] = parsed.date() if is_date else parsed.time()
+        except (TypeError, ValueError):
+            errors[key] = 'Enter a valid date in dd-mm-yyyy format.' if is_date else 'Enter a valid time in HH:MM format.'
+    handoff = payload.get('handoff') if allow_handoff else None
+    description = payload.get('description', '')
+    if not isinstance(description, str) or (require_description and not isinstance(handoff, dict) and not description.strip()):
+        errors['description'] = 'Enter a problem description.'
+    elif len(description) > 5000:
+        errors['description'] = 'Keep the problem description within 5,000 characters.'
+    if len(values) == 4:
+        start = datetime.combine(values['start_date'], values['start_time'])
+        end = datetime.combine(values['end_date'], values['end_time'])
+        if start < now.replace(tzinfo=None, second=0, microsecond=0):
+            errors['start_date' if start.date() < now.date() else 'start_time'] = 'Maintenance cannot start in the past.'
+        if end <= start:
+            errors['end_date' if end.date() < start.date() else 'end_time'] = 'Expected completion must be after the maintenance start.'
+        elif (end.date() - start.date()).days > 365:
+            errors['end_date'] = 'Choose a maintenance period spanning at most 366 days.'
+    if errors:
+        raise MaintenanceDetailsError(errors)
+    selections = []
+    for offset in range((end.date() - start.date()).days + 1):
+        day = start.date() + timedelta(days=offset)
+        first = start.time() if day == start.date() else time.min
+        last = end.time() if day == end.date() else END_OF_DAY
+        if first < last:
+            selections.append({'date': day.isoformat(), 'start': first.strftime('%H:%M'),
+                               'end': last.isoformat(timespec='milliseconds') if last == END_OF_DAY else last.strftime('%H:%M')})
+    data = {
+        'scope': 'room', 'room': room['key'], 'building': room['building_key'], 'reasons': [reason],
+        'description': description.strip(), 'selections': selections,
+        'starts_at': start.isoformat(), 'expected_completion': end.isoformat(),
+    }
+    if isinstance(handoff, dict):
+        if not isinstance(handoff.get('selections'), list) or any(
+            not isinstance(item, dict) or not all(isinstance(item.get(field), str) for field in ('date', 'start', 'end'))
+            for item in handoff['selections']
+        ):
+            raise ValueError('Review the transferred maintenance schedule.')
+        data.update(selections=handoff['selections'], reasons=handoff.get('reasons'), duration=handoff.get('duration'))
+    return parse_schedule(data, catalog[0], now=now)
+
+
+def save_linked_maintenance(schedule, transfer, catalog, user):
+    from .classroom_transfer_requests import audit as transfer_audit
+
+    values, rooms, windows = schedule
+    validate_conflicts(windows, rooms, None)
+    conflicts = [item for item in affected_bookings(rooms, windows, catalog) if item['blocking']]
+    if conflicts:
+        details = '; '.join(f"{item['date']} {item['start']}–{item['end']} ({item['faculty'] or item['status']})"
+                            for item in conflicts[:5])
+        raise ValueError(f'Maintenance still overlaps a scheduled class or approved booking: {details}.')
+    day, start, _ = min(windows)
+    entry = history_entry(user, 'Scheduled')
+    entry.update(booking_ids=[], timetable_selection=False, original_start=f'{day}T{start:%H:%M}',
+                 transfer_id=transfer.pk, role=role(user))
+    record = ClassroomMaintenance.objects.create(
+        **values, transfer=transfer, created_by=user, updated_by=user, history=[entry],
+    )
+    add_maintenance_rooms(record, (room['key'] for room in rooms))
+    add_maintenance_windows(record, windows)
+    transfer_audit(transfer, user, 'Maintenance scheduled', maintenance_id=record.pk, role=role(user))
+    transfer.save(update_fields=['audit', 'updated_at'])
+    return record.pk
 
 
 def record_room_releases(entry, keys):
@@ -497,7 +606,7 @@ def extension_schedule(record, end_text, now):
     return {'end_date': completion.date(), 'expected_completion': expected, 'selections': selections}, windows
 
 
-@admin_only
+@maintenance_access
 @require_POST
 def schedule(request):
     from .class_utilization import _load_room_catalog
@@ -564,7 +673,10 @@ def schedule(request):
                                  'extension_windows': [
                                      {'date': day.isoformat(), 'start': first.strftime('%H:%M'), 'end': last.strftime('%H:%M')}
                                      for day, first, last in windows
-                                 ] if extending else []})
+                                 ] if extending else [],
+                                 'transfer_room': rooms[0]['key'] if not record_id and data.get('scope') == 'room'
+                                 and len(rooms) == 1 and any(item['blocking'] for item in overlaps) else '',
+                                 })
         if data.get('action') != 'save':
             raise ValueError('Choose a valid maintenance action.')
         confirmed = loads(data.pop('token',''),salt=SALT,max_age=900)
@@ -602,21 +714,24 @@ def schedule(request):
             if extending:
                 entry['extended_until'] = data['extend_until']
             if has_conflicts:
-                entry['reason'] = f'Admin acknowledged {sum(item["blocking"] for item in overlaps)} overlapping classes or approved bookings.'
+                entry['reason'] = f'{role(request.user)} acknowledged {sum(item["blocking"] for item in overlaps)} overlapping classes or approved bookings.'
+            if previous is None:
+                entry['affected_classes'] = [item for item in overlaps if not item.get('on_hold')]
             record.history = [*record.history,entry]
             record.save()
             if classrooms_only or extending:
                 record.rooms.exclude(room_key__in=selected_keys).delete()
-                ClassroomMaintenanceRoom.objects.bulk_create(
-                    ClassroomMaintenanceRoom(maintenance=record, room_key=key)
-                    for key in sorted(selected_keys - prior_keys)
-                )
+                add_maintenance_rooms(record, sorted(selected_keys - prior_keys))
             else:
                 record.rooms.all().delete()
                 record.windows.all().delete()
-                ClassroomMaintenanceRoom.objects.bulk_create(ClassroomMaintenanceRoom(maintenance=record,room_key=room['key']) for room in rooms)
+                add_maintenance_rooms(record, (room['key'] for room in rooms))
             if not classrooms_only or extending:
-                ClassroomMaintenanceWindow.objects.bulk_create(ClassroomMaintenanceWindow(maintenance=record,date=day,start=start,end=end) for day,start,end in windows)
+                add_maintenance_windows(record, windows)
+            if previous is None:
+                from .classroom_email import maintenance_email
+
+                maintenance_email(record, request.user, [item for item in overlaps if not item.get('on_hold')], catalog[1])
         return JsonResponse({'id':record.pk,'message':'Maintenance scheduled successfully!'})
     except (BadSignature, SignatureExpired):
         return JsonResponse({'error':'The review expired. Review the schedule again.'},status=409)
@@ -626,7 +741,7 @@ def schedule(request):
         return JsonResponse({'error':'Maintenance could not be verified or saved. Try again.'},status=503)
 
 
-@admin_only
+@maintenance_access
 @require_POST
 def reason(request):
     try:
@@ -646,7 +761,7 @@ def reason(request):
         return JsonResponse({'error':'The reason could not be saved. Try again.'},status=503)
 
 
-@admin_only
+@maintenance_access
 @require_POST
 def finish(request, pk):
     try:
@@ -677,7 +792,7 @@ def finish(request, pk):
         return JsonResponse({'error':'Maintenance could not be updated. Try again.'},status=503)
 
 
-@admin_only
+@maintenance_access
 @require_POST
 def undo_floor(request):
     from .class_utilization import _load_room_catalog
@@ -747,14 +862,19 @@ def undo_floor(request):
         return JsonResponse({'error': 'Maintenance could not be updated. Try again.'}, status=503)
 
 
-@admin_only
+@login_required
 @require_GET
 def manage(request):
+    active_role = role(request.user)
+    if active_role not in ('ADMIN', 'DOI', 'HOI'):
+        return HttpResponseForbidden('Maintenance history requires DOI, HOI or Admin access.')
     from .class_utilization import _campus_filter_options, _load_room_catalog
     rooms, rooms_by_key, _ = _load_room_catalog()
     filters={field:request.GET.get(field,'').strip() for field in ('campus','building','floor','room','status','date','q')}
     campuses = _campus_filter_options(rooms, ClassroomMaintenance.objects.order_by().values_list('campus', flat=True).distinct(), filters['campus'])
-    queryset=ClassroomMaintenance.objects.select_related('created_by','updated_by').prefetch_related('rooms', 'windows')
+    queryset=ClassroomMaintenance.objects.select_related('created_by','updated_by').prefetch_related(
+        'rooms', 'windows',
+    )
     reference = request.GET.get('reference', '')
     if reference:
         queryset = queryset.filter(pk=reference) if reference.isascii() and reference.isdecimal() and len(reference) <= 18 else queryset.none()
@@ -825,6 +945,7 @@ def manage(request):
     records={}
     for record in page:
         record.display_status = maintenance_status(record, now)
+        record.affected_classes = next((event['affected_classes'] for event in record.history if 'affected_classes' in event), [])
         floors = [record.floor] if record.floor else []
         if record.scope == 'floor' and not floors:
             floors = record.scope_targets
@@ -837,7 +958,8 @@ def manage(request):
                             'timetable_url': timetable_link(record, rooms_by_key),
                             'saved_windows': [
                                 {'date': window.date.isoformat(), 'start': window.start.strftime('%H:%M'),
-                                 'end': window.end.strftime('%H:%M')} for window in record.windows.all()
+                                 'end': window.end.isoformat(timespec='milliseconds') if window.end == END_OF_DAY
+                                 else window.end.strftime('%H:%M')} for window in record.windows.all()
                             ],
                             'floor_labels':record.floor_labels,
                             'history':record.history,'created_at':record.created_at,'updated_at':record.updated_at,
@@ -845,4 +967,4 @@ def manage(request):
     params=request.GET.copy();params.pop('page',None)
     return render(request,'workspace/classroom_maintenance.html',{'rooms':rooms,'maintenance_reasons':available_reasons(),
         'page':page,'records':records,'filters':filters,'campuses':campuses,'filter_query':params.urlencode(),
-        'maintenance_summary': summary})
+        'maintenance_summary': summary, 'can_manage_maintenance': active_role in CLASSROOM_OPERATOR_ROLES})

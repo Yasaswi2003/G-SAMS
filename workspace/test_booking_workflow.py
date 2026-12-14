@@ -1708,7 +1708,7 @@ class BookingWorkflowTests(TestCase):
             self.assertEqual([card.get('state') for card in floors.context['floor_cards']],
                              ['partial-maintenance', None])
             self.assertContains(floors, 'cu-floor-state cu-floor-state-partial-maintenance', count=1)
-            self.assertContains(floors, 'Partially Under Maintenance')
+            self.assertContains(floors, 'Partial maintenance')
             self.assertContains(floors, 'Cleaning / Housekeeping')
         self.assertEqual(ClassroomMaintenance.objects.get().rooms.count(),2)
         self.assertTrue(maintenance_blocks('VSP|ICT|102',first,time(10),time(11)))

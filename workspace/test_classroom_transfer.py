@@ -8,9 +8,10 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from django.contrib.auth.models import Group
-from django.db import DatabaseError, connections
+from django.core import mail
+from django.db import DatabaseError, connections, transaction
 from django.template.loader import render_to_string
-from django.test import Client, TransactionTestCase
+from django.test import Client, TransactionTestCase, override_settings
 from django.urls import reverse
 
 from usermanagement.models import User, UserGroups
@@ -535,6 +536,8 @@ class ClassroomTransferTests(TransactionTestCase):
         source, first_room, second_room = 'VSP|ICT|101', 'VSP|LIB|201', 'VSP|LIB|203'
         later = self.day + timedelta(days=7)
         RoomMaster.objects.using('GITAM').filter(pk__in=(2, 4)).update(capacity=60)
+        RoomMaster.objects.using('GITAM').filter(pk=2).update(floor_code='8')
+        RoomMaster.objects.using('GITAM').filter(pk=3).update(floor_code='9')
         TimeTableMaster.objects.using('GITAM').filter(pk=2).update(from_time=time(12), to_time=time(13))
         conflict = ClassroomBooking.objects.create(
             booked_by=self.admin, campus_code='VSP', building_name='LIB', room_code='201',
@@ -560,14 +563,72 @@ class ClassroomTransferTests(TransactionTestCase):
             self.assertNotIn(first_room, {item['key'] for item in preview['rooms']})
             self.assertIn(first_room, {item['key'] for item in preview['period_rooms'][first]})
             self.assertNotIn(first_room, {item['key'] for item in preview['period_rooms'][second]})
+            individual = {'selected': selected, 'keep_schedule': True, 'individual_rooms': True,
+                          'destination_campus': 'VSP', 'student_count': 30}
+            response = transfer('preview', **individual)
+            self.assertEqual(response.status_code, 200, response.content)
+            period_rooms = response.json()['period_rooms']
+            option = next(item for item in period_rooms[first] if item['key'] == first_room)
+            individual['destination_building'] = option['building']
+            unscoped = {name: value for name, value in individual.items() if name != 'destination_building'}
+            location_response = transfer('preview', scoped_availability=True, **unscoped)
+            self.assertEqual(location_response.status_code, 200, location_response.content)
+            self.assertEqual(location_response.json()['period_rooms'], {})
+            self.assertEqual(len(location_response.json()['periods']), 2)
+            building_response = transfer('preview', scoped_availability=True, **individual)
+            self.assertEqual(building_response.status_code, 200, building_response.content)
+            self.assertEqual(building_response.json()['floor_capacities'], {'1': 60})
+            floor_response = transfer('preview', scoped_availability=True, destination_floor=option['floor'],
+                                      **individual)
+            self.assertEqual(floor_response.status_code, 200, floor_response.content)
+            floor_options = floor_response.json()
+            self.assertNotIn('periods', floor_options)
+            self.assertIn(first_room, floor_options['period_room_keys'][first])
+            self.assertNotIn(first_room, floor_options['period_room_keys'][second])
+            self.assertTrue(all(room['building'] == option['building'] and room['floor'] == option['floor']
+                                for room in floor_options['room_options'].values()))
+            assignments = {first: first_room, second: second_room}
+            checked = transfer('validate_bulk', destinations=assignments, **individual)
+            self.assertEqual(checked.status_code, 200, checked.content)
+            invalid_floor = transfer('validate_bulk', destinations=assignments, destination_floor='not-a-floor',
+                                     **individual)
+            self.assertEqual(invalid_floor.status_code, 400, invalid_floor.content)
+            self.assertEqual(set(invalid_floor.json()['assignment_errors']), {first, second})
+            occupied = transfer('validate_bulk', destinations=dict.fromkeys(assignments, first_room), **individual)
+            self.assertEqual(occupied.status_code, 400, occupied.content)
+            self.assertEqual(set(occupied.json()['assignment_errors']), {second})
             payload = {'selected': selected, 'reason': 'Faculty request', 'student_count': 30}
             rejected = transfer('save', destinations={first: first_room, second: first_room}, **payload)
             self.assertContains(rejected, 'Later conflict', status_code=400)
+            bulk = {**payload, 'bulk': True, 'keep_schedule': True, 'destination_campus': 'VSP'}
+            filters = transfer('preview', **bulk).json()
+            building = next(item['key'] for item in filters['buildings'] if 'LIB' in item['key'])
+            bulk['destination_building'] = building
+            self.assertEqual(filters['period_rooms'], {})
+            response = transfer('preview', **bulk)
+            self.assertEqual(response.status_code, 200, response.content)
+            options = response.json()['period_rooms']
+            self.assertTrue(all(room['building'] == building for rooms in options.values() for room in rooms))
+            self.assertIn(first_room, {room['key'] for room in options[first]})
+            self.assertNotIn(first_room, {room['key'] for room in options[second]})
+            review = transfer('validate_bulk', destinations={first: first_room, second: second_room}, **bulk)
+            self.assertEqual(review.status_code, 200, review.content)
             self.assertFalse(ClassroomTransfer.objects.exists())
             self.assertFalse(ClassroomTransferRequest.objects.exists())
-            saved = transfer('save', destinations={first: first_room, second: second_room}, **payload)
+            conflict.room_key = second_room
+            conflict.room_code = '203'
+            conflict.save(update_fields=['room_key', 'room_code'])
+            rejected = transfer('save', destinations={first: first_room, second: second_room}, **bulk)
+            self.assertEqual(rejected.status_code, 400, rejected.content)
+            self.assertEqual(set(rejected.json()['assignment_errors']), {second})
+            self.assertFalse(ClassroomTransferRequest.objects.exists())
+            conflict.room_key = first_room
+            conflict.room_code = '201'
+            conflict.save(update_fields=['room_key', 'room_code'])
+            saved = transfer('save', destinations=assignments, reason=payload['reason'], **individual)
             self.assertEqual(saved.status_code, 200, saved.content)
             self.assertEqual(saved.json()['destination_count'], 2)
+            self.assertEqual(saved.json()['actor_role'], 'DOI')
         moves = ClassroomTransfer.objects.active().order_by('class_date')
         self.assertEqual(list(moves.values_list('class_date', 'original_room_key', 'destination_room_key')), [
             (self.day, source, first_room), (later, source, second_room),
@@ -958,6 +1019,194 @@ class ClassroomTransferTests(TransactionTestCase):
                     ClassroomTransfer.objects.all().delete()
                     ClassroomTransferRequest.objects.all().delete()
 
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_maintenance_transfer_discovers_current_future_and_approved_periods(self):
+        hod, hoi = self.make_user('HOD'), self.make_user('HOI')
+        User.objects.filter(pk__in=(self.faculty.pk, hod.pk)).update(dept_code='CSE')
+        self.client.force_login(self.doi)
+        source, library, alternate = 'VSP|ICT|101', 'VSP|LIB|201', 'VSP|LIB|203'
+        now = datetime.combine(self.day, time(10, 15))
+        tomorrow = self.day + timedelta(days=1)
+        RoomMaster.objects.using('GITAM').filter(pk__in=(2, 4)).update(capacity=60)
+        RoomMaster.objects.using('GITAM').create(
+            campus_code='VSP', room_code='204', building_code='LIB', building_name='LIB',
+            floor_code='1', current_status='A', room_category='Class Room', is_active=True, capacity=60,
+        )
+        TimeTableMaster.objects.using('GITAM').create(
+            campus_code='VSP', weekday='Monday', from_time=time(10), to_time=time(11),
+            room_number='101', building_name='ICT', empid='SECOND', empname='Second instructor',
+            subject_name='Concurrent course', subject_code='CS103', sem_flag=self.term, status_flag='A',
+        )
+        TimeTableMaster.objects.using('GITAM').create(
+            campus_code='VSP', weekday='Tuesday', from_time=time(10), to_time=time(11),
+            room_number='101', building_name='ICT', empid=self.faculty.emp_id, empname='Faculty',
+            subject_name='Future course', subject_code='CS202', sem_flag=self.term, status_flag='A',
+        )
+        booking = ClassroomBooking.objects.create(
+            booked_by=self.doi, campus_code='VSP', building_name='ICT', room_code='101', room_key=source,
+            semester_flag=self.term, booking_date=self.day, from_time=time(11), to_time=time(12),
+            status='hod_approved', title='Approved booking',
+        )
+        ClassroomBooking.objects.create(
+            booked_by=self.admin, campus_code='VSP', building_name='LIB', room_code='203', room_key=alternate,
+            semester_flag=self.term, booking_date=tomorrow, from_time=time(10), to_time=time(11),
+            status='confirmed', title='Destination booking',
+        )
+        endpoint = reverse('running_classroom_transfer') + '?selection=1'
+        maintenance = {'start_date': self.day.isoformat(), 'start_time': '10:15',
+                       'end_date': tomorrow.isoformat(), 'end_time': '12:00', 'description': 'Repair classroom'}
+
+        def submit(action, **overrides):
+            payload = {'action': action, 'flow': 'timetable', 'from_room': source, 'selected': [],
+                       'reason': 'Room maintenance', 'maintenance': maintenance, 'student_count': 30,
+                       'destination_campus': 'VSP', **overrides}
+            return self.client.post(endpoint, payload, content_type='application/json')
+
+        with patch('workspace.running_transfer.local_now', return_value=now), patch(
+            'workspace.classroom_maintenance.local_now', return_value=now,
+        ):
+            preview = submit('maintenance_preview')
+            self.assertEqual(preview.status_code, 200, preview.content)
+            periods = preview.json()['periods']
+            self.assertEqual(len(periods), 4)
+            self.assertEqual([period['current'] for period in periods], [True, True, False, False])
+            self.assertTrue(all(period['affected'] for period in periods))
+            self.assertEqual(periods[-1]['subject_code'], 'CS202')
+            common_review = submit('maintenance_preview', single_destination=True).json()
+            self.assertEqual(common_review['rooms'], [])
+            self.assertIn('overlap', common_review['validation_issues']['room'])
+            future_maintenance = {**maintenance, 'start_date': tomorrow.isoformat(), 'start_time': '10:00'}
+            shared = submit('maintenance_preview', single_destination=True, maintenance=future_maintenance).json()
+            self.assertIn(library, {room['key'] for room in shared['rooms']})
+            self.assertNotIn(alternate, {room['key'] for room in shared['rooms']})
+            with transaction.atomic():
+                response = submit('save', room=library, reviewed_periods=[item['key'] for item in shared['periods']],
+                                  maintenance=future_maintenance)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(ClassroomTransfer.objects.get().destination_room_key, library)
+                transaction.set_rollback(True)
+            self.assertNotIn(alternate, {room['key'] for room in periods[0]['rooms']})
+            self.assertNotIn(alternate, {room['key'] for room in periods[-1]['rooms']})
+            early = submit('maintenance_preview', maintenance={**maintenance, 'start_time': '09:00'})
+            self.assertEqual(early.status_code, 400)
+            self.assertIn('start_time', early.json()['maintenance_errors'])
+            reversed_window = submit('maintenance_preview', maintenance={**maintenance, 'end_date': self.day.isoformat(),
+                                                                         'end_time': '10:00'})
+            self.assertEqual(reversed_window.status_code, 400)
+            self.assertIn('end_time', reversed_window.json()['maintenance_errors'])
+            invalid_date = submit('maintenance_preview', maintenance={**maintenance, 'start_date': '2031-02-30'})
+            self.assertEqual(invalid_date.status_code, 400)
+            self.assertIn('start_date', invalid_date.json()['maintenance_errors'])
+            self.assertEqual(submit('maintenance_preview', reason='Projector / AC not working',
+                                    maintenance={**maintenance, 'end_date': (self.day + timedelta(days=6)).isoformat()}).status_code, 200)
+            destinations = dict.fromkeys((period['key'] for period in periods), library)
+            self.assertContains(submit('save', destinations=destinations), 'overlap for the same classroom', status_code=400)
+            destinations[periods[1]['key']] = 'VSP|LIB|204'
+            destinations[periods[2]['key']] = alternate
+            missing_description = submit('save', destinations=destinations, maintenance={**maintenance, 'description': '   '})
+            self.assertEqual(missing_description.status_code, 400)
+            self.assertIn('description', missing_description.json()['maintenance_errors'])
+            self.assertFalse(ClassroomTransferRequest.objects.exists())
+            self.assertEqual(submit('save', destinations={periods[0]['key']: library}).status_code, 400)
+            self.assertEqual(submit('save', destinations={**destinations, periods[0]['key']: alternate}).status_code, 400)
+            for target in ('workspace.running_transfer.ClassroomTransfer.objects.create',
+                           'workspace.classroom_maintenance.add_maintenance_windows'):
+                with self.subTest(failing_write=target), patch(target, side_effect=DatabaseError):
+                    self.assertEqual(submit('save', destinations=destinations).status_code, 409)
+                    self.assertFalse(ClassroomTransferRequest.objects.exists())
+                    self.assertFalse(ClassroomTransfer.objects.exists())
+                    self.assertFalse(ClassroomMaintenance.objects.exists())
+                    booking.refresh_from_db()
+                    self.assertEqual(booking.room_key, source)
+            self.assertEqual(len(getattr(mail, 'outbox', [])), 0)
+            saved = submit('save', destinations=destinations)
+            self.assertEqual(saved.status_code, 200, saved.content)
+            self.assertEqual({address for message in mail.outbox for address in message.to}, {hod.email, hoi.email})
+            self.assertEqual(len(mail.outbox), 4)
+            self.assertTrue(all('CS101' in message.body and 'Updated classroom' in message.body for message in mail.outbox))
+            record = ClassroomMaintenance.objects.get()
+            self.assertEqual(record.pk, saved.json()['maintenance_id'])
+            self.assertEqual(record.transfer.occurrences.count(), 3)
+            self.assertEqual(record.rooms.get().room_key, source)
+            self.assertEqual(record.windows.count(), 2)
+            self.assertEqual(record.windows.first().start, time(10, 15))
+            self.assertEqual(record.windows.last().end, time(12))
+            booking.refresh_from_db()
+            self.assertEqual((booking.room_key, booking.status), (alternate, 'hod_approved'))
+            self.assertEqual(submit('save', destinations=destinations).status_code, 400)
+            self.assertEqual(ClassroomMaintenance.objects.count(), 1)
+            self.assertNotContains(self.client.get(reverse('room_transfer_history')), f'Maintenance #{record.pk}')
+            self.client.force_login(hod)
+            scoped_history = self.client.get(reverse('room_transfer_history'), {'open': f'transfer-group-{record.transfer_id}'})
+            self.assertContains(scoped_history, 'CS101')
+            self.assertNotContains(scoped_history, 'Concurrent course')
+            self.client.force_login(hoi)
+            institution_history = self.client.get(reverse('room_transfer_history'), {'open': f'transfer-group-{record.transfer_id}'})
+            self.assertContains(institution_history, 'Concurrent course')
+            self.assertNotContains(institution_history, 'data-withdraw-url')
+            self.client.force_login(self.admin)
+            self.assertContains(self.client.get(reverse('classroom_maintenance')), f'Transfer #{record.transfer_id}')
+            from .classroom_maintenance import maintenance_blocks
+
+            self.assertTrue(maintenance_blocks(source, tomorrow, time(10), time(11)))
+            self.assertFalse(maintenance_blocks(source, tomorrow, time(12), time(13)))
+            self.assertFalse(maintenance_blocks(library, tomorrow, time(10), time(11)))
+            finish = reverse('finish_classroom_maintenance', args=[record.pk])
+            self.assertEqual(self.client.post(finish, {'action': 'complete'}, content_type='application/json').status_code, 403)
+            self.client.force_login(self.doi)
+            self.assertEqual(self.client.post(finish, {'action': 'complete'}, content_type='application/json').status_code, 200)
+            self.assertFalse(maintenance_blocks(source, tomorrow, time(10), time(11)))
+
+    def test_standalone_maintenance_offers_transfer_for_conflicts_and_accepts_an_empty_room(self):
+        self.client.force_login(self.admin)
+        endpoint = reverse('schedule_classroom_maintenance')
+        source = 'VSP|ICT|101'
+        day = self.day.isoformat()
+        payload = {'action': 'preview', 'scope': 'room', 'room': source, 'building': 'VSP|ICT',
+                   'reasons': ['Electrical Issue'], 'selections': [{'date': day, 'start': '10:00', 'end': '11:00'}]}
+        with patch('workspace.classroom_maintenance.local_now', return_value=datetime.combine(self.day, time(8))):
+            conflict = self.client.post(endpoint, payload, content_type='application/json')
+            self.assertEqual(conflict.status_code, 200, conflict.content)
+            self.assertEqual(conflict.json()['transfer_room'], source)
+            empty = {**payload, 'room': 'VSP|LIB|201', 'building': 'VSP|LIB'}
+            preview = self.client.post(endpoint, empty, content_type='application/json').json()
+            self.assertFalse(preview['blocking'])
+            self.assertEqual(preview['transfer_room'], '')
+            saved = self.client.post(endpoint, {**empty, 'action': 'save', 'token': preview['token']},
+                                     content_type='application/json')
+            self.assertEqual(saved.status_code, 200, saved.content)
+            self.assertIsNone(ClassroomMaintenance.objects.get().transfer_id)
+
+    def test_transfer_only_reasons_ignore_stale_maintenance_fields(self):
+        self.client.force_login(self.admin)
+        source = 'VSP|ICT|101'
+        now = datetime.combine(self.day, time(8))
+        day = self.day.isoformat()
+        RoomMaster.objects.using('GITAM').filter(pk=2).update(capacity=60)
+        endpoint = reverse('running_classroom_transfer') + '?selection=1'
+        with patch('workspace.running_transfer.local_now', return_value=now):
+            response = self.client.post(endpoint, {'action': 'range_periods', 'flow': 'timetable', 'from_room': source,
+                                                   'start_date': day, 'end_date': day}, content_type='application/json')
+            period = response.json()['periods'][0]
+            for reason in ('Room too small', 'Exam scheduling', 'Special event', 'Faculty request',
+                           'Lab equipment needed', 'Accessibility needs', 'Other',
+                           'Projector / AC not working', 'Room maintenance'):
+                with self.subTest(reason=reason):
+                    payload = {
+                        'action': 'save', 'flow': 'timetable', 'keep_schedule': True,
+                        'selected': [{'key': period['key'], 'room': source}],
+                        'room': 'VSP|LIB|201', 'student_count': 30,
+                        'reason': reason, 'remarks': 'Transfer only',
+                    }
+                    if reason not in ('Projector / AC not working', 'Room maintenance'):
+                        payload['maintenance'] = {'start_date': 'invalid'}
+                    response = self.client.post(endpoint, payload, content_type='application/json')
+                    self.assertEqual(response.status_code, 200, response.content)
+                    self.assertIsNone(response.json()['maintenance_id'])
+                    self.assertFalse(ClassroomMaintenance.objects.exists())
+                    ClassroomTransfer.objects.all().delete()
+                    ClassroomTransferRequest.objects.all().delete()
+
     def test_co_located_sections_keep_their_shared_slot_on_transfer(self):
         self.client.force_login(self.admin)
         source = 'VSP|ICT|101'
@@ -1119,6 +1368,18 @@ class ClassroomTransferTests(TransactionTestCase):
         source = 'VSP|ICT|101'
         expected = {'VSP|LIB|201', 'VSP|LIB|203', 'VSP|LIB|204', 'VSP|LIB|205', 'VSP|LIB|206'}
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(8))):
+            details = {**selection(source), 'individual_rooms': True}
+            building = submit('preview', **details, scoped_availability=True, destination_building='VSP|LIB').json()
+            self.assertNotIn('0', building['floor_capacities'])
+            self.assertContains(submit('validate_destination', **details, room='VSP|LIB|206'),
+                                'Capacity not recorded', status_code=400)
+            self.assertContains(submit('save', **details, room='VSP|LIB|206', reason='Faculty request'),
+                                'Capacity not recorded', status_code=400)
+            self.assertFalse(ClassroomTransfer.objects.exists())
+            rooms.filter(pk=1).update(capacity=65)
+            fresh = submit('validate_destination', **details, room='VSP|LIB|201')
+            self.assertEqual(fresh.status_code, 200, fresh.content)
+            self.assertEqual(fresh.json()['source_capacities'][source], 65)
             for subject_type, destination in (('T', 'VSP|LIB|204'), ('P', 'VSP|LIB|201'), (None, 'VSP|LIB|206')):
                 with self.subTest(subject_type=subject_type):
                     timetable.filter(pk__in=(1, 3)).update(subject_type=subject_type)
@@ -1331,6 +1592,36 @@ class ClassroomTransferTests(TransactionTestCase):
                     self.assertContains(log, 'Moved for seating')
                     self.assertContains(log, 'Room too small')
                 transfer.delete()
+
+    def test_admin_actions_can_transfer_and_withdraw_a_room(self):
+        source, destination = 'VSP|ICT|101', 'VSP|LIB|201'
+        RoomMaster.objects.using('GITAM').filter(pk=2).update(capacity=60)
+        now = datetime.combine(self.day, time(8))
+        self.client.force_login(self.admin)
+        popup = self.client.get(reverse('class_utilization'), {
+            'room': source, 'date': self.day.isoformat(), 'timetable_popup': '1',
+        })
+        self.assertContains(popup, f'data-running-transfer="{source}"')
+        self.assertContains(popup, 'Set Maintenance')
+        _, rooms, aliases = cu._load_room_catalog()
+        row = next(row for row in cu._load_timetable(self.term, rooms, aliases, room_key=source) if row['id'] == 1)
+        with patch('workspace.running_transfer.local_now', return_value=now):
+            saved = self.client.post(reverse('running_classroom_transfer') + '?selection=1', {
+                'action': 'save', 'flow': 'timetable', 'room': destination, 'reason': 'Faculty request',
+                'selected': [{'room': source, 'key': f'{self.day}:{cu.exact_transfer_key(row)}'}],
+                'student_count': 30,
+            }, content_type='application/json')
+        self.assertEqual(saved.status_code, 200, saved.content)
+        transfer = ClassroomTransfer.objects.get()
+        self.assertEqual(transfer.transferred_by_role, 'ADMIN')
+        withdraw = reverse('withdraw_room_transfer', args=('occurrence', transfer.pk))
+        with patch('workspace.room_transfer_history.local_now', return_value=now):
+            self.assertContains(self.client.get(reverse('room_transfer_details', args=('occurrence', transfer.pk))),
+                                'Withdraw Transfer')
+            response = self.client.post(withdraw)
+        self.assertEqual(response.status_code, 200, response.content)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.withdrawn_by, self.admin)
 
     def test_faculty_timeline_transfers_only_the_selected_employee_and_subject(self):
         endpoint = reverse('running_classroom_transfer')

@@ -7,6 +7,8 @@ from django.contrib.auth import get_user_model, login
 from django.http import HttpResponse
 from django.shortcuts import redirect
 
+LOCAL_SIGNED_OUT = 'local_direct_access_signed_out'
+
 
 class LocalDirectAccessMiddleware:
     def __init__(self, get_response):
@@ -16,6 +18,7 @@ class LocalDirectAccessMiddleware:
         employee_link = re.fullmatch(r'/(?:user/)?ulogin/([^/]+)/?', request.path_info)
         if ((request.user.is_authenticated and not employee_link) or not settings.DEBUG
                 or not getattr(settings, 'LOCAL_DIRECT_ACCESS', False)
+                or (request.session.get(LOCAL_SIGNED_OUT) and not employee_link)
                 or request.method not in ('GET', 'HEAD')):
             return self.get_response(request)
         try:

@@ -18,6 +18,8 @@ from .dashboard import *
 from .decorators import *
 from django.db import transaction
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.conf import settings
+from .direct_access import LOCAL_SIGNED_OUT
 def get_ip(request):
     x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
     if x_forwarded_for:
@@ -31,6 +33,9 @@ def get_ip(request):
 def userlogout(request):
     UserAuthLogs.objects.filter(user_id=request.user.id, session_key=request.session.session_key).update(logout_time=datetime.now())
     logout(request)
+    if settings.DEBUG and getattr(settings, 'LOCAL_DIRECT_ACCESS', False):
+        request.session[LOCAL_SIGNED_OUT] = True
+        return redirect('employee_login')
     return redirect('/')
 
 

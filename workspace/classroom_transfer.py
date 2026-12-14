@@ -17,13 +17,12 @@ from django.views.decorators.http import require_GET, require_http_methods
 from usermanagement.models import EmployeeMaster, ResearchFaculty, User
 
 from . import class_utilization as cu
-from .booking_workflow import lock_bookings, role
+from .booking_workflow import CLASSROOM_OPERATOR_ROLES, lock_bookings, role
 from .classroom_maintenance import local_now, window_map
 from .holidays import closures_on
 from .models import ClassroomBooking, ClassroomTransfer, ClassroomTransferRequest, TimeTableMaster
 
 
-TRANSFER_ROLES = {'ADMIN', 'DOI'}
 TOKEN_SALT = 'classroom-transfer-occurrence'
 
 
@@ -31,8 +30,8 @@ def transfer_access(view):
     @login_required
     @wraps(view)
     def guarded(request, *args, **kwargs):
-        if role(request.user) not in TRANSFER_ROLES:
-            return HttpResponseForbidden('Room transfers require Admin or DOI access.')
+        if role(request.user) not in CLASSROOM_OPERATOR_ROLES:
+            return HttpResponseForbidden('Room transfers require DOI or Admin access.')
         return view(request, *args, **kwargs)
     return guarded
 
@@ -46,7 +45,7 @@ def faculty_details(empid):
             employee_key=Upper(Trim('empid')),
         ).filter(employee_key=key).values(
             'empid', 'emp_name', 'emailid', 'mobile', 'phone1', 'phone2', 'campus',
-            'dept_name', 'designation', 'emp_status',
+            'dept_name', 'dept_code', 'designation', 'emp_status',
         ).first()
     except DatabaseError:
         # The standalone timetable database can omit the employee directory.
@@ -87,6 +86,7 @@ def faculty_details(empid):
                     or (research and research.name) or entry.get('empname') or '').strip(),
         'email': str(master.get('emailid') or (account and account.email) or (research and research.email) or '').strip(),
         'phone': str(phone).strip(), 'campus': campus,
+        'department_code': master.get('dept_code') or (account and account.dept_code) or '',
         'department': master.get('dept_name') or (account and account.dept_code) or (research and research.department) or '',
         'designation': master.get('designation') or (account and account.designation_code) or (research and research.designation) or '',
         'status': 'Active' if status or account or research else 'Unavailable',
@@ -148,22 +148,37 @@ def campus_classrooms(rooms, campus):
             and room['report_category_key'] in classroom_categories]
 
 
+def availability_bookings(dates, start, end, excluded=()):
+    return ClassroomBooking.objects.filter(
+        is_active=True, status__in=('pending', 'hod_approved', 'confirmed'),
+        booking_date__in=dates, from_time__lt=end, to_time__gt=start,
+    ).exclude(status='pending', booking_source='hod_request').exclude(pk__in=excluded).values(
+        'booking_date', 'room_key', 'campus_code', 'building_name', 'room_code', 'title', 'subject_code',
+        'subject_name', 'teacher_name', 'teacher_id', 'booked_by__username', 'booked_by__emp_id', 'from_time', 'to_time',
+    )
+
+
 def availability(catalog, faculty, row, day, start, end, *, schedules=None, room_key=None, restoring=False,
-                 all_campuses=False, excluded_bookings=(), explain=False, original_room=False):
+                 all_campuses=False, excluded_bookings=(), explain=False, original_room=False, building=None,
+                 candidate_rooms=None, bookings=None, windows=None):
     rooms, by_key, aliases = catalog
     if not faculty['campus'] and not all_campuses:
         raise ValueError('The faculty member’s campus could not be determined from existing records.')
-    campus_rooms = (
+    campus_rooms = candidate_rooms if candidate_rooms is not None else (
         [room for room in rooms if room['report_category_key'] in cu.TOTAL_CLASSROOM_CATEGORIES | {'psychology'}]
         if all_campuses else campus_classrooms(rooms, faculty['campus'])
     )
     if original_room:
         room = by_key.get(room_key)
         campus_rooms = [room] if room and room['campus_key'] == faculty['campus'] else []
-    elif not campus_rooms:
+    elif not campus_rooms and candidate_rooms is None:
         raise ValueError('No active classrooms are recorded for the faculty member’s campus.')
     if room_key is not None:
         campus_rooms = [room for room in campus_rooms if room['key'] == room_key]
+        if not campus_rooms:
+            return []
+    if building:
+        campus_rooms = [room for room in campus_rooms if room['building_key'] == building]
         if not campus_rooms:
             return []
     weekday = cu.DAYS[day.weekday()]
@@ -185,13 +200,8 @@ def availability(catalog, faculty, row, day, start, end, *, schedules=None, room
                 detail = f'{begins:%H:%M}–{ends:%H:%M} {label}'
             for key in keys:
                 occupied.setdefault(key, []).append(detail)
-    bookings = ClassroomBooking.objects.filter(
-        is_active=True, status__in=('pending', 'hod_approved', 'confirmed'),
-        booking_date=day, from_time__lt=end, to_time__gt=start,
-    ).exclude(pk__in=excluded_bookings).values(
-        'room_key', 'campus_code', 'building_name', 'room_code', 'title', 'subject_code', 'subject_name',
-        'teacher_name', 'booked_by__username', 'from_time', 'to_time',
-    )
+    if bookings is None:
+        bookings = availability_bookings((day,), start, end, excluded_bookings)
     for booking in bookings:
         room = by_key.get(booking['room_key']) or cu._resolve_room(
             {**booking, 'room_number': booking['room_code']}, by_key, aliases,
@@ -205,7 +215,8 @@ def availability(catalog, faculty, row, day, start, end, *, schedules=None, room
             detail = f"{booking['from_time']:%H:%M}–{booking['to_time']:%H:%M} {label}"
         for key in keys:
             occupied.setdefault(key, []).append(detail)
-    windows = window_map(day, day, [room['key'] for room in campus_rooms])
+    if windows is None:
+        windows = window_map(day, day, [room['key'] for room in campus_rooms])
     closed_campuses = {campus for campus in {room['campus'] for room in campus_rooms} if closures_on(day, campus)}
     source = by_key.get(row['room_key'], {})
     destinations = []
