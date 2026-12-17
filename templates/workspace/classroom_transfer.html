@@ -3,10 +3,10 @@
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-44">
+<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-52">
 <link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-30">
-<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-45">
-<link rel="stylesheet" href="{% static 'user/css/classroom_transfer.css' %}?v=compact-fields-2">
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-77">
+<link rel="stylesheet" href="{% static 'user/css/classroom_transfer.css' %}?v=compact-fields-3">
 {% endblock %}
 {% block body %}
 <main class="classroom-design cu-page cm-manage ct-page" id="room-transfer"
@@ -24,9 +24,9 @@
         <form id="ct-faculty" class="cm-filters">
             {% csrf_token %}
             <div class="ct-faculty-search">
-                <label for="ct-empid">EMP ID</label>
+                <label for="ct-empid">Search faculty</label>
                 <input id="ct-empid" name="empid" maxlength="100" autocomplete="off" required
-                       placeholder="Search by EMP ID or name" role="combobox" aria-autocomplete="list"
+                       placeholder="Search faculty" aria-label="Search faculty name or employee ID" role="combobox" aria-autocomplete="list"
                        aria-expanded="false" aria-controls="ct-faculty-results">
                 <ul id="ct-faculty-results" role="listbox" aria-label="Matching faculty" hidden></ul>
                 <span id="ct-faculty-search-status" class="ct-search-status" role="status"></span>
@@ -129,5 +129,5 @@
         {% endif %}
     </section>
 </main>
-<script defer src="{% static 'js/classroom_transfer.js' %}?v=picker-1"></script>
+<script defer src="{% static 'js/classroom_transfer.js' %}?v=picker-2"></script>
 {% endblock %}

@@ -6,10 +6,21 @@
     padding: 4px 8px;
 }
 
-.rt-faculty-field { position: relative; display: inline-flex; flex: 0 1 240px; min-width: min(190px, 100%); }
+.rt-faculty-field { position: relative; display: inline-flex; flex: 0 1 240px; min-width: min(210px, 100%); box-sizing: border-box; }
 .rt-faculty-field .bx { position: absolute; top: 50%; left: 8px; transform: translateY(-50%); pointer-events: none; }
 [data-rt-toolbar] .cu-classroom-search {
     width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 30px;
+    padding: 4px 8px 4px 24px;
+    font-size: 13px;
+    background: #fff;
+}
+
+[data-cm-selection-bar] .cu-classroom-search {
+    width: 100%;
+    min-width: 0;
     box-sizing: border-box;
     height: 30px;
     padding: 4px 8px 4px 24px;

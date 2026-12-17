@@ -321,6 +321,33 @@ body:has(.cu-popup-page.cu-booking-open) .swal2-container.swal2-backdrop-show{
 .cu-page .cu-hours-control select { height: 30px; padding: 0 8px; }
 .cu-page .cu-grid thead th:not(.cu-official-holiday) { background: #fff; padding-block: 5px; }
 .cu-page .cu-grid thead th:not(.cu-official-holiday) .cu-day-date { background: none; padding: 0; margin-top: 1px; }
+.cu-page .cu-grid .cu-day-date { font-size: 12px !important; font-weight: 500 !important; line-height: 1.35; }
+.cu-page .cu-grid thead th:not(:first-child):not(.cu-day-today):not(.cu-official-holiday) { background: transparent; isolation: isolate; }
+.cu-page .cu-grid thead th:not(:first-child):not(.cu-day-today):not(.cu-official-holiday)::before {
+    content: "";
+    position: absolute;
+    inset: 4px 3px;
+    z-index: 0;
+    border: 1px solid #d8e8e1;
+    border-radius: 9px;
+    background: linear-gradient(180deg, #fff 0%, #f3f8f5 100%);
+    box-shadow: 0 2px 5px rgba(25, 86, 61, .08);
+    pointer-events: none;
+}
+.cu-page .cu-grid thead th:not(:first-child):not(.cu-day-today):not(.cu-official-holiday) > * { position: relative; z-index: 1; }
+.cu-page .cu-grid tbody th { background: transparent; isolation: isolate; }
+.cu-page .cu-grid tbody th::before {
+    content: "";
+    position: absolute;
+    inset: 3px 4px;
+    z-index: 0;
+    border: 1px solid #d8e8e1;
+    border-radius: 8px;
+    background: linear-gradient(180deg, #fff 0%, #f3f8f5 100%);
+    box-shadow: 0 2px 5px rgba(25, 86, 61, .08);
+    pointer-events: none;
+}
+.cu-page .cu-grid tbody th > .cu-time-label { position: relative; z-index: 1; }
 .cu-page .cu-grid thead th.cu-day-today:not(.cu-official-holiday) {
     background: #0c746d;
     color: #fff;
@@ -363,6 +390,9 @@ body:has(.cu-popup-page.cu-booking-open) .swal2-container.swal2-backdrop-show{
     align-items: flex-start;
     gap: 4px;
     margin-top: auto;
+}
+@media (min-width: 1440px) {
+    .cu-page .cu-grid .cu-day-date { font-size: 13px !important; }
 }
 .cu-slot-faculty > span:last-child { min-width: 0; line-height: 16px; }
 .cu-slot-duration { position: absolute; top: 0; right: 0; font-size: .62rem; }

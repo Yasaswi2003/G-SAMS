@@ -831,7 +831,7 @@ def class_utilization(request):
         rooms, room_by_key, room_aliases = [], {}, {}
         data_errors.append("The room master could not be loaded from the GITAM database.")
 
-    if active_role in ('ADMIN', 'CAMPUS_ADMIN', 'HOI', 'HOD'):
+    if active_role in ('CAMPUS_ADMIN', 'HOI', 'HOD'):
         from .booking_workflow import campus_key
         assigned_campus = campus_key(request.user.campus)
         if assigned_campus:
@@ -1096,6 +1096,7 @@ def class_utilization(request):
                     'start_minutes': _minutes(time.fromisoformat(period['start'])),
                     'end_minutes': _minutes(time.fromisoformat(period['end'])),
                     'subject_code': period['subject_code'], 'faculty': period['faculty'],
+                    'faculty_id': period.get('faculty_id', ''),
                     'group_id': group_id, 'booking_id': booking.pk,
                 })
             for transfer in ClassroomTransfer.objects.active().filter(
@@ -1105,6 +1106,7 @@ def class_utilization(request):
                     'room_key': transfer.original_room_key, 'weekday': DAYS[transfer.class_date.weekday()],
                     'start_minutes': _minutes(transfer.from_time), 'end_minutes': _minutes(transfer.to_time),
                     'subject_code': transfer.subject_code, 'faculty': transfer.faculty_name,
+                    'faculty_id': transfer.faculty_id,
                     'transfer_id': transfer.pk,
                 })
             bookings = booking_scope.select_related(None).select_related(

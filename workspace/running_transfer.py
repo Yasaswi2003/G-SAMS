@@ -494,6 +494,83 @@ def range_periods(params, catalog, room, campus, now):
                                            if day.isoformat() not in matched_dates] if reference else []})
 
 
+def maintenance_periods(params, catalog, room, campus, now):
+    if not room or (campus and campus_code(room['campus_key']) != campus):
+        raise ValueError('Choose a classroom on your campus.')
+    try:
+        start = date.fromisoformat(params.get('start_date'))
+        end = date.fromisoformat(params.get('end_date'))
+    except (ValueError, TypeError) as error:
+        raise ValueError('Please select a valid date range.') from error
+    if start < now.date() or end < start:
+        raise ValueError('Choose a date range starting today or later.')
+    if (end - start).days > 92 or (end - now.date()).days > 366:
+        raise ValueError('Choose a valid date range of up to 93 days within the next year.')
+
+    dates = [start + timedelta(days=index) for index in range((end - start).days + 1)]
+    if params.get('weekends') is not True:
+        dates = [day for day in dates if day.weekday() < 5]
+    choices = cu._load_semester_choices()
+    missing = next((day for day in dates if cu.get_current_semester(day) not in choices), None)
+    if missing:
+        raise ValueError(f'Timetable data is unavailable for {missing:%d %b %Y}. Choose a supported date range.')
+
+    room_key = room['key']
+    if room.get('maintenance'):
+        return JsonResponse({'periods': [], 'campus': room['campus_key'], 'room_code': room['room_code']})
+
+    schedules_by_day = defaultdict(list)
+    schedule_cache = {}
+    for day in dates:
+        term = cu.get_current_semester(day)
+        monday = day - timedelta(days=day.weekday())
+        cache_key = (term, monday)
+        if cache_key not in schedule_cache:
+            schedule_cache[cache_key] = cu._load_timetable(
+                term, catalog[1], catalog[2], room_keys={room_key}, week_start=day,
+            )
+        schedules_by_day[day] = [
+            (row['start_minutes'], row['end_minutes'])
+            for row in schedule_cache[cache_key]
+            if row.get('room_key') == room_key and row.get('weekday') == cu.DAYS[day.weekday()]
+        ]
+
+    bookings_by_day = defaultdict(list)
+    bookings = ClassroomBooking.objects.filter(
+        is_active=True, booking_date__range=(start, end),
+        status__in=('pending', 'hod_approved', 'confirmed'),
+    ).exclude(status='pending', booking_source='hod_request').only(
+        'room_key', 'campus_code', 'building_name', 'room_code', 'booking_date', 'from_time', 'to_time',
+    )
+    for booking in bookings:
+        booking_room = catalog[1].get(booking.room_key) or cu._resolve_room(
+            {'campus_code': booking.campus_code, 'building_name': booking.building_name,
+             'room_number': booking.room_code}, catalog[1], catalog[2],
+        )
+        if booking_room and booking_room['key'] == room_key:
+            bookings_by_day[booking.booking_date].append((cu._minutes(booking.from_time), cu._minutes(booking.to_time)))
+
+    maintenance_by_day = window_map(start, end, {room_key}, dates=dates)
+    end_hour = cu.TIME_END_AFTER_HOURS if params.get('after_hours') is True else cu.TIME_END_DEFAULT
+    periods = []
+    for day in dates:
+        if day < now.date() or closures_on(day, room['campus']):
+            continue
+        for hour in range(cu.TIME_START_DEFAULT, end_hour):
+            if day == now.date() and hour * 60 < cu._minutes(now.time()):
+                continue
+            first, last = hour * 60, (hour + 1) * 60
+            occupied = any(begin < last and finish > first for begin, finish in schedules_by_day[day])
+            occupied = occupied or any(begin < last and finish > first for begin, finish in bookings_by_day[day])
+            occupied = occupied or any(
+                cu._minutes(window.start) < last and cu._minutes(window.end) > first
+                for window in maintenance_by_day.get((room_key, day), ())
+            )
+            if not occupied:
+                periods.append({'date': day.isoformat(), 'start': f'{hour:02d}:00', 'end': f'{hour + 1:02d}:00'})
+    return JsonResponse({'periods': periods, 'campus': room['campus_key'], 'room_code': room['room_code']})
+
+
 def cohort_identity(row):
     program = row.get('course_code') or row.get('branch_code')
     section = row.get('section')
@@ -806,6 +883,8 @@ def selected_transfer(request, params, catalog, campus, now):
     room = catalog[1].get(source_key) if isinstance(source_key, str) else None
     if params.get('action') == 'faculty_periods':
         return faculty_periods(params, catalog, room, campus, now)
+    if params.get('action') == 'maintenance_periods':
+        return maintenance_periods(params, catalog, room, campus, now)
     if params.get('action') == 'range_periods':
         return range_periods(params, catalog, room, campus, now)
     flow = params.get('flow')

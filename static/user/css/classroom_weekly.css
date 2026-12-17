@@ -25,6 +25,7 @@
 .classroom-design.cu-page .ref-metric .ref-time{font-size:23px!important;white-space:nowrap}
 .cu-page .cu-week-range{font-size:13px!important;color:#365e52!important;font-weight:500!important;margin:6px 0 10px!important}
 .cu-page .cu-week-nav{display:flex;align-items:center;justify-content:center;gap:10px;padding:14px 18px;border-top:1px solid #e2ece6;border-bottom:1px solid #e2ece6;background:#f7fbf8;flex-wrap:wrap}
+.cu-page .cm-maintenance-picker-controls .cm-maintenance-week-nav{gap:6px;padding:0;border:0;background:transparent}
 .cu-page .cu-week-nav :is(a,button){padding:8px 13px;border:1px solid #cfe3d6;background:white;border-radius:7px;text-decoration:none;color:#24755b;font-size:12px}
 .cu-page .cu-week-nav :is(a,button):hover{background:#eaf6ee;border-color:#8fbc9f}
 .cu-page .cu-week-nav :is(a,button):focus-visible{outline:2px solid #595959;outline-offset:3px}
@@ -236,8 +237,9 @@ html:has(.cu-timetable-modal[open]) { overflow: hidden; }
 .cu-category-bar span{display:block;height:100%;background:var(--category-bg);border-radius:8px}
 .cu-page .cu-grid .cu-category-slot:not(:where(.cu-slot-user-booking)){background:var(--category-bg)!important;color:var(--category-text)!important}
 .cu-page .cu-grid .cu-slot-booked.cu-category-slot.cu-slot-passed {
-    background: transparent !important;
-    color: #4b5563 !important;
+    background: #f7f8f8 !important;
+    border: 1px solid #edf0ef !important;
+    color: #475569 !important;
 }
 .cu-page .cu-grid .cu-slot-passed :is(.cu-slot-code, .cu-slot-faculty, .cu-slot-state) {
     color: #4b5563;

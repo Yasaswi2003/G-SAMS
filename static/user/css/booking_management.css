@@ -130,10 +130,11 @@ dialog.bw-row-menu[open] button.bw-menu-danger:hover{background:#fff1f1}
 .classroom-design.bw .bw-hero h1{font-size:27px!important}
 .classroom-design.bw .bw-hero p{font-size:12px!important}
 .bw .bw-status-tabs{display:flex;flex-wrap:nowrap;gap:5px;align-items:center;overflow-x:auto;scrollbar-width:thin;padding:6px;margin:0 0 16px;border:1px solid #deebe5;border-radius:8px;background:#f7faf8}
-.bw .bw-status-tab{display:flex;align-items:center;justify-content:center;flex:1 0 auto;gap:7px;min-height:38px;padding:8px 11px;border:1px solid transparent;border-radius:6px;color:#647970;text-decoration:none;font-size:11px;white-space:nowrap}
-.bw .bw-status-tab:hover{background:#edf6f0;color:#007566}
-.bw .bw-status-tab.is-active{background:#fff;border-color:#a6d0be;color:#006c5a;box-shadow:0 2px 5px #19563d08;font-weight:600}
-.bw .bw-status-tab span{font-size:10px;line-height:1.3;min-width:21px;text-align:center;border-radius:20px;padding:3px 6px;color:#fff;background:#007367;font-variant-numeric:tabular-nums}
+.bw .bw-status-tab{display:flex;align-items:center;justify-content:center;flex:1 0 auto;gap:7px;min-height:38px;padding:8px 11px;border:1px solid #d7e6df;border-radius:7px;background:#fff;color:#647970;text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap;box-shadow:0 1px 2px rgba(25,86,61,.05)}
+.bw .bw-status-tab:hover{background:#edf6f0;border-color:#b6d6c8;color:#007566}
+.bw .bw-status-tab.is-active{background:#e8f4ee;border-color:#8fc3aa;color:#006c5a;box-shadow:0 2px 5px #19563d12;font-weight:600}
+.classroom-design.bw .bw-status-tabs .bw-status-tab{font-family:var(--font-primary)!important;font-size:14px!important;font-weight:600!important;line-height:1.3;letter-spacing:.015em!important}
+.bw .bw-status-tab span{font-size:13px;font-weight:600;line-height:1.3;min-width:21px;text-align:center;border-radius:20px;padding:3px 6px;color:#fff;background:#007367;font-variant-numeric:tabular-nums}
 .bw .bw-tab-pending span{background:#ffedb0;color:#806115}
 .bw .bw-tab-changes_requested span{background:#e0edff;color:#35649a}
 .bw .bw-tab-approved span{background:#d8efdf;color:#27704a}
@@ -163,6 +164,8 @@ dialog.bw-row-menu[open] button.bw-menu-danger:hover{background:#fff1f1}
 .classroom-design.bw .bw-actions button.bw-danger{background:#b93549;border-color:#b93549;color:white}
 .classroom-design.bw .bw-actions button:hover{filter:brightness(.96)}
 .classroom-design.bw .bw-badge{padding:5px 8px;border-radius:6px;font-size:10px;line-height:1.5;white-space:normal;max-width:100%;font-weight:500}
+.classroom-design.bw .bw-badge{font-size:13px!important;font-weight:600!important}
+.classroom-design.bw .bw-table .bw-badge{font-size:13px!important;font-weight:600!important}
 .classroom-design.bw .bw-badge.bw-pending{background:#fff0bf!important;color:#876516!important}
 .classroom-design.bw .bw-badge.bw-changes_requested{background:#e3efff!important;color:#366ba4!important}
 .classroom-design.bw .bw-badge.bw-hod_approved,.classroom-design.bw .bw-badge.bw-confirmed{background:#dcf2e5!important;color:#29734c!important}
@@ -170,3 +173,4 @@ dialog.bw-row-menu[open] button.bw-menu-danger:hover{background:#fff1f1}
 .classroom-design.bw .bw-badge.bw-withdrawn,.classroom-design.bw .bw-badge.bw-cancelled{background:#e9edeb!important;color:#748079!important}
 .classroom-design.bw .bw-pagination{padding-top:16px;font-size:11px}
 @media(max-width:700px){.bw .bw-status-tab{flex:0 0 auto;padding:8px 10px}.classroom-design.bw .bw-card{padding:12px}.classroom-design.bw .bw-hero h1{font-size:23px!important}.classroom-design.bw .bw-table table{min-width:0}.classroom-design.bw .bw-status-tabs{margin-bottom:12px}}
+@media(min-width:1440px){.bw .bw-status-tab{font-size:14px}.bw .bw-status-tab span{font-size:13px}.classroom-design.bw .bw-badge,.classroom-design.bw .bw-table .bw-badge{font-size:14px!important}}

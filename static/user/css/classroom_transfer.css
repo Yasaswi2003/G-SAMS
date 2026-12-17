@@ -9,7 +9,7 @@
 .ct-page #ct-faculty > button { align-self: end; }
 @media (min-width: 1050px) {
     .ct-page #ct-faculty {
-        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.2fr)
+        grid-template-columns: minmax(230px, 1.35fr) minmax(0, 1fr) minmax(0, 1.2fr)
             minmax(0, .8fr) minmax(0, 1.2fr) max-content;
         max-width: 1100px;
     }

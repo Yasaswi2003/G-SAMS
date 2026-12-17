@@ -8,6 +8,7 @@
     const destination = get('destination');
     const {building, floor, category, purpose} = destination.elements;
     let weekData;
+    let loadedEmployee = '';
     let timetableRequest;
     let roomRequest;
     let roomSelectionRequest;
@@ -102,18 +103,24 @@
         }
     }
 
-    async function loadTimetable(week = '', chosenSubject = '') {
+    async function loadTimetable(week = '', chosenSubject = '', employeeOverride = '') {
         clearTimeout(facultyTimer);
         timetableRequest?.abort();
         const controller = new AbortController();
         timetableRequest = controller;
         const status = get('timetable-status');
-        const employee = empid.value.trim();
-        grid.replaceChildren();
+        const employee = (employeeOverride || empid.value).trim();
         subject.disabled = true;
-        get('week').hidden = true;
+        grid.inert = Boolean(loadedEmployee && employee !== loadedEmployee);
+        grid.setAttribute('aria-busy', 'true');
+        get('week').querySelectorAll('button[data-week]').forEach(button => { button.disabled = true; });
         status.textContent = employee ? 'Loading faculty timetable…' : '';
-        if (!employee) return;
+        if (!employee) {
+            grid.inert = false;
+            grid.removeAttribute('aria-busy');
+            get('week').querySelectorAll('button[data-week]').forEach(button => { button.disabled = false; });
+            return;
+        }
 
         try {
             const data = await request(page.dataset.timetableUrl, {
@@ -122,6 +129,8 @@
             if (controller.signal.aborted) return;
             data.requestedSubject = chosenSubject;
             weekData = data;
+            loadedEmployee = employee;
+            empid.value = employee;
             faculty.value = data.faculty.name;
             email.value = data.faculty.email;
             phone.value = data.faculty.phone;
@@ -131,6 +140,9 @@
             get('week').hidden = false;
             get('week-range').textContent = data.range;
             grid.innerHTML = data.timetable;
+            grid.inert = false;
+            grid.removeAttribute('aria-busy');
+            get('week').querySelectorAll('button[data-week]').forEach(button => { button.disabled = false; });
             status.textContent = data.timetable
                 ? (data.has_available_slots ? '' : 'No classes can be transferred this week.')
                 : !data.subjects.length
@@ -139,6 +151,10 @@
                     : 'Select a subject to view its timetable.';
         } catch (error) {
             if (error.name === 'AbortError') return;
+            grid.inert = false;
+            grid.removeAttribute('aria-busy');
+            get('week').querySelectorAll('button[data-week]').forEach(button => { button.disabled = false; });
+            if (loadedEmployee) empid.value = loadedEmployee;
             status.textContent = error.message;
             showError(error);
         }
@@ -147,14 +163,12 @@
     empid.addEventListener('input', () => {
         timetableRequest?.abort();
         closeSuggestions();
-        faculty.value = email.value = phone.value = '';
-        weekData = undefined;
-        grid.replaceChildren();
-        get('week').hidden = true;
-        get('timetable-status').textContent = '';
-        setOptions(subject, 'Select a subject', []);
-        subject.disabled = true;
         const query = empid.value.trim();
+        const searchingForDifferentFaculty = Boolean(loadedEmployee && query && query !== loadedEmployee);
+        grid.inert = searchingForDifferentFaculty;
+        get('week').querySelectorAll('button[data-week]').forEach(button => { button.disabled = searchingForDifferentFaculty; });
+        get('timetable-status').textContent = searchingForDifferentFaculty
+            ? 'Select a matching faculty to load their timetable.' : '';
         if (query.length >= 2) facultyTimer = setTimeout(() => suggestFaculty(query), 250);
     });
     empid.addEventListener('keydown', event => {
@@ -185,7 +199,7 @@
     subject.addEventListener('change', () => loadTimetable(weekData.week, subject.value));
     get('week').addEventListener('click', event => {
         const direction = event.target.dataset.week;
-        if (direction && weekData) loadTimetable(weekData[direction], subject.value || weekData.requestedSubject);
+        if (direction && weekData && loadedEmployee) loadTimetable(weekData[direction], subject.value || weekData.requestedSubject, loadedEmployee);
     });
 
     function chooseRoom(room) {

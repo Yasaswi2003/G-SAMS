@@ -507,6 +507,11 @@ def review_overlaps(data, rooms, windows, catalog):
     timetable = data.get('timetable_selection') is True
     if timetable and selected and not data.get('id'):
         raise ValueError('Select available BOOK slots only.')
+    if timetable:
+        occupied = next((item for item in overlaps if item.get('status') == 'Scheduled class'
+                         or item.get('blocking') or item.get('on_hold')), None)
+        if occupied:
+            raise ValueError('Select vacant time slots only. This period overlaps a scheduled class or booking.')
     if not selected and not timetable:
         return overlaps
     if data.get('scope') != 'room' or len(rooms) != 1 or not isinstance(selected,list) or any(type(pk) is not int for pk in selected):

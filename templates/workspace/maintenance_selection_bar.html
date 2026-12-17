@@ -4,9 +4,9 @@
     {% if transfer_timetable %}
     <span class="rt-faculty-field">
         <i class="bx bx-search" aria-hidden="true"></i>
-        <input type="search" class="cu-classroom-search" data-rt-faculty placeholder="Search faculty or Emp ID" aria-label="Search faculty or employee ID">
+        <input type="search" class="cu-classroom-search" data-rt-faculty placeholder="Search faculty" aria-label="Search faculty name or employee ID" autocomplete="off">
     </span>
-    <label><input type="checkbox" data-rt-filter disabled> Show matches only</label>
+    <label data-rt-filter-label hidden><input type="checkbox" data-rt-filter disabled> Show matches only</label>
     <label data-rt-all-label hidden><input type="checkbox" data-rt-all> <span data-rt-all-text>Select all this week</span></label>
     <button type="button" data-rt-range-toggle aria-expanded="false" aria-controls="rt-range-controls">Custom Date Range</button>
     {% get_current_timezone as transfer_timezone %}
@@ -22,6 +22,29 @@
     <div class="cm-selection-actions">
         <button type="button" data-rt-cancel>Cancel</button>
         <button type="button" class="cm-primary" data-rt-proceed disabled>Proceed</button>
+    </div>
+</div>
+{% elif maintenance_timetable %}
+<div class="cm-selection-bar cm-maintenance-timetable-selection" data-cm-selection-bar hidden>
+    {% get_current_timezone as maintenance_timezone %}
+    <div class="cm-maintenance-picker-controls" data-cm-picker-controls>
+        <label data-cm-all-label hidden><input type="checkbox" data-cm-all> <span data-cm-all-text>Select all this week</span></label>
+        <button type="button" data-cm-range-toggle aria-expanded="false" aria-controls="cm-range-controls">Custom Date Range</button>
+        <div id="cm-range-controls" class="rt-range-controls" data-cm-range-controls data-timezone="{{ maintenance_timezone }}" hidden>
+            <label>From <input type="date" data-cm-range-from min="{{ today_iso }}" aria-describedby="cm-range-status" required></label>
+            <label>To <input type="date" data-cm-range-to min="{{ today_iso }}" aria-describedby="cm-range-status" required></label>
+            <span id="cm-range-status" data-cm-range-status role="status" aria-live="polite"></span>
+        </div>
+        <nav class="cu-week-nav cm-maintenance-week-nav" data-cm-week-nav aria-label="Maintenance timetable week">
+            <a href="{{ previous_week_url }}">&larr; Previous Week</a>
+            <a href="{{ current_week_url }}">Current Week</a>
+            <a href="{{ next_week_url }}">Next Week &rarr;</a>
+        </nav>
+    </div>
+    <span data-cm-count aria-live="polite"></span>
+    <div class="cm-selection-actions">
+        <button type="button" data-cm-cancel>Cancel</button>
+        <button type="button" class="cm-primary" data-cm-proceed disabled>Proceed Further</button>
     </div>
 </div>
 {% else %}

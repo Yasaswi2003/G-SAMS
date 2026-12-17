@@ -595,36 +595,79 @@
     const displayedDates=new Set(cells.map(cell=>cell.dataset.cmDate));
     const proceed=bar.querySelector('[data-cm-proceed]'), count=bar.querySelector('[data-cm-count]');
     const first=bar.querySelector('[data-cm-from]'),last=bar.querySelector('[data-cm-to]'),whole=bar.querySelector('[data-cm-whole-building]');
+    const all=bar.querySelector('[data-cm-all]');
+    const allLabel=bar.querySelector('[data-cm-all-label]'), allText=bar.querySelector('[data-cm-all-text]');
+    const rangeToggle=bar.querySelector('[data-cm-range-toggle]'), rangeControls=bar.querySelector('[data-cm-range-controls]');
+    const rangeFrom=bar.querySelector('[data-cm-range-from]'), rangeTo=bar.querySelector('[data-cm-range-to]');
+    const rangeStatus=bar.querySelector('[data-cm-range-status]');
     const pickedSlots=new Map(), pickedCards=new Map();
     const uncheckedRooms = () => [...pickedCards].filter(([, input]) => !input.checked)
       .map(([card]) => card.dataset.cmCard);
     const date=region.dataset.date>=region.dataset.today?region.dataset.date:region.dataset.today;
     let active=false;
+    let range=null,rangeRows=[],rangeReady=false,rangeRequest=null,rangeTimer;
     const slotKey=item=>item.id;
     const eligibleIds=new Set(slots.map(slot=>slotKey(slot.dataset)));
+    const inputWindow=input=>({id:slotKey(input.dataset),date:input.dataset.date,
+      start:input.dataset.start,end:input.dataset.end});
+    const minutes=value=>{const [hour,minute]=String(value||'').slice(0,5).split(':').map(Number);return hour*60+minute;};
+    function matchingRangeRows(){return rangeRows;}
+    function available(day=''){
+      const source=range?(rangeReady?matchingRangeRows():[]):slots.map(inputWindow);
+      return source.filter(item=>!day||item.date===day);
+    }
+    function rangeAllowsInput(input){
+      if(!range)return true;
+      if(!rangeReady)return false;
+      const from=minutes(input.dataset.start),to=minutes(input.dataset.end);
+      return matchingRangeRows().some(item=>item.date===input.dataset.date
+        &&minutes(item.start)<to&&minutes(item.end)>from);
+    }
     function saveDraft(){
       if(!timetable)return;
       try{
-        if(active)sessionStorage.setItem(storageKey,JSON.stringify({active:true,slots:[...pickedSlots.values()]}));
+        if(active)sessionStorage.setItem(storageKey,JSON.stringify({active:true,slots:[...pickedSlots.values()],
+          range:range?{from:range.from,to:range.to,prior:range.prior||[]}:null}));
         else sessionStorage.removeItem(storageKey);
       }catch{/* The live selection remains usable without storage. */}
     }
     function synchronize(){
       for(const input of days){
-        const eligible=slots.filter(slot=>slot.dataset.date===input.dataset.cmDay);
+        const eligible=available(input.dataset.cmDay);
         input.closest('label').hidden=!active||!eligible.length;
-        const some=eligible.some(slot=>pickedSlots.has(slotKey(slot.dataset)));
+        const some=eligible.some(slot=>pickedSlots.has(slotKey(slot)));
         input.disabled=!eligible.length;
-        input.checked=active&&eligible.length>0&&eligible.every(slot=>pickedSlots.has(slotKey(slot.dataset)));
+        input.checked=active&&eligible.length>0&&eligible.every(slot=>pickedSlots.has(slotKey(slot)));
         input.indeterminate=active&&some&&!input.checked;
         input.closest('th').classList.toggle('cm-day-selected',input.checked);
       }
-      for(const input of slots){
-        const shown=active;
-        const openSlot=input.closest('.cm-slot-control');
-        openSlot.hidden=!shown;
-        input.checked=shown&&pickedSlots.has(slotKey(input.dataset));
-        openSlot.classList.toggle('cm-booking-selected',input.checked);
+      if(timetable){
+        allText.textContent=range?'Select all in range':'Select all this week';
+        const candidates=available();
+        const selectedCount=candidates.filter(item=>pickedSlots.has(slotKey(item))).length;
+        allLabel.hidden=!active||!candidates.length;
+        all.checked=Boolean(candidates.length&&selectedCount===candidates.length);
+        all.indeterminate=Boolean(selectedCount&&!all.checked);
+        rangeToggle.setAttribute('aria-expanded',String(Boolean(active&&range)));
+        rangeToggle.textContent=range?'Clear Date Range':'Custom Date Range';
+        rangeControls.hidden=!active||!range;
+        if(range){
+          if(rangeFrom.value!==range.from)rangeFrom.value=range.from;
+          if(rangeTo.value!==range.to)rangeTo.value=range.to;
+          if(rangeReady)rangeStatus.textContent=candidates.length
+            ? `${candidates.length} available time slot${candidates.length===1?'':'s'}`
+            : 'No available time slots were found.';
+        }
+        for(const input of slots){
+          const shown=active&&rangeAllowsInput(input);
+          const openSlot=input.closest('.cm-slot-control');
+          openSlot.hidden=!shown;
+          const chosen=pickedSlots.has(slotKey(input.dataset))||Boolean(range&&[...pickedSlots.values()].some(item=>
+            item.date===input.dataset.date&&minutes(item.start)<minutes(input.dataset.end)&&minutes(item.end)>minutes(input.dataset.start)));
+          input.checked=active&&chosen;
+          input.disabled=Boolean(range&&!rangeReady);
+          openSlot.classList.toggle('cm-booking-selected',input.checked);
+        }
       }
       for(const [card,input] of pickedCards){
         card.classList.toggle('cm-card-chosen',input.checked);
@@ -639,6 +682,7 @@
       const dates=timetable?[]:dateRange(first.value,last.value);
       const validDates=timetable||Boolean(first.value&&last.value&&first.checkValidity()&&last.checkValidity()&&dates.length&&dates.length<=366);
       proceed.disabled=!active||!total||!validDates;
+      if(timetable)proceed.disabled=!active||!total||Boolean(range&&!rangeReady);
       count.textContent=total+(timetable?' time slot':mode==='floor'?' floor':' classroom')+(total===1?' selected':'s selected');
       saveDraft();
     }
@@ -658,10 +702,11 @@
       }
       if(first){first.value=date;last.value=date;last.min=date;}
       synchronize();
-      if(focus)(pickedCards.values().next().value||days.find(input=>!input.disabled))?.focus();
+      if(focus)(pickedCards.values().next().value||days.find(input=>!input.disabled)||slots.find(input=>!input.disabled))?.focus();
     }
     function cancel(){
       active=false;region.removeAttribute('data-cm-active');bar.hidden=true;start.setAttribute('aria-expanded','false');
+      rangeRequest?.abort();range=null;rangeRows=[];rangeReady=false;
       for(const card of pickedCards.keys()){card.classList.remove('cm-card-chosen');card.parentElement.replaceWith(card);}
       pickedCards.clear();pickedSlots.clear();
       if(whole)whole.checked=false;
@@ -673,23 +718,97 @@
       pickedCards.get(card).click();
     },true);
     for(const day of days)day.addEventListener('change',()=>{
-      const date=day.dataset.cmDay;
-      for(const slot of slots.filter(item=>item.dataset.date===date)){
-        const {id,date,start,end}=slot.dataset;
-        const key=slotKey(slot.dataset);
-        if(day.checked)pickedSlots.set(key,{id,date,start,end});else pickedSlots.delete(key);
+      for(const item of available(day.dataset.cmDay)){
+        const key=slotKey(item);
+        if(day.checked)pickedSlots.set(key,item);else pickedSlots.delete(key);
       }
       synchronize();
     });
     for(const input of slots)input.addEventListener('change',()=>{
-      const {id,date,start,end}=input.dataset,key=slotKey(input.dataset);
-      if(input.checked)pickedSlots.set(key,{id,date,start,end});
-      else pickedSlots.delete(key);
+      const candidates=range?available().filter(item=>item.date===input.dataset.date
+        &&minutes(item.start)<minutes(input.dataset.end)&&minutes(item.end)>minutes(input.dataset.start))
+        :[inputWindow(input)];
+      for(const item of candidates){
+        const key=slotKey(item);
+        if(input.checked)pickedSlots.set(key,item);else pickedSlots.delete(key);
+      }
       synchronize();
     });
     whole?.addEventListener('change',()=>{for(const input of pickedCards.values())input.checked=whole.checked;synchronize();});
     first?.addEventListener('change',()=>{last.min=first.value;if(last.value<first.value)last.value=first.value;synchronize();});
     last?.addEventListener('change',synchronize);
+    all?.addEventListener('change',()=>{
+      for(const item of available()){
+        const key=slotKey(item);
+        if(all.checked)pickedSlots.set(key,item);else pickedSlots.delete(key);
+      }
+      synchronize();
+    });
+    rangeToggle?.addEventListener('click',()=>{
+      if(range){
+        rangeRequest?.abort();
+        pickedSlots.clear();
+        for(const item of range.prior||[])pickedSlots.set(slotKey(item),item);
+        range=null;rangeRows=[];rangeReady=false;rangeStatus.textContent='';
+        rangeFrom.value='';rangeTo.value='';synchronize();return;
+      }
+      range={from:'',to:'',prior:[...pickedSlots.values()]};
+      rangeFrom.value='';rangeTo.value='';rangeReady=false;
+      rangeStatus.textContent='Enter both dates to load available time slots.';
+      synchronize();rangeFrom.focus();
+    });
+    async function loadRange({preserve=false}={}){
+      rangeRequest?.abort();rangeReady=false;
+      if(!range)return;
+      range.from=rangeFrom.value;range.to=rangeTo.value;
+      synchronize();
+      if(!range.from||!range.to){rangeStatus.textContent='Enter both dates to load available time slots.';return;}
+      const today=new Intl.DateTimeFormat('sv-SE',{timeZone:rangeControls.dataset.timezone,
+        year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+      const [year,month,day]=today.split('-').map(Number);
+      const maxDate=new Date(Date.UTC(year,month-1,day+366)).toISOString().slice(0,10);
+      rangeFrom.min=rangeTo.min=today;rangeFrom.max=rangeTo.max=maxDate;
+      const span=(Date.parse(`${range.to}T00:00:00Z`)-Date.parse(`${range.from}T00:00:00Z`))/86400000;
+      if(range.from<today||range.to<range.from||span>92||range.to>maxDate){
+        rangeStatus.textContent='Choose a valid date range within the next year (up to 93 days).';return;
+      }
+      const controller=new AbortController();rangeRequest=controller;
+      rangeStatus.textContent='Loading available time slots…';
+      try{
+        const csrf=document.querySelector('#cuCsrfForm [name="csrfmiddlewaretoken"]')?.value||'';
+        const url=new URL(region.dataset.cmRangeUrl,location.href);url.searchParams.set('selection','1');
+        const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',
+          Accept:'application/json','X-CSRFToken':csrf},body:JSON.stringify({action:'maintenance_periods',
+          from_room:region.dataset.room,start_date:range.from,end_date:range.to,
+          weekends:document.querySelector('#cuToggleWeekends')?.checked===true,
+          after_hours:document.getElementById('cuSchedulePeriod')?.value==='1'}),signal:controller.signal});
+        const result=await response.json().catch(()=>null);
+        if(controller.signal.aborted||!active||!range)return;
+        if(!response.ok||!result)throw new Error(result?.error||'Could not load available time slots for this date range.');
+        const unique=new Map();
+        for(const period of result.periods||[]){
+          const start=String(period.start||'').slice(0,5),end=String(period.end||'').slice(0,5);
+          const item={id:`open:${period.date}:${start}`,date:period.date,start,end};
+          if(start&&end)unique.set(item.id,item);
+        }
+        rangeRows=[...unique.values()];rangeReady=true;
+        const prior=new Map([...pickedSlots.values()].map(item=>[slotKey(item),item]));
+        pickedSlots.clear();
+        for(const item of matchingRangeRows()){
+          if(!preserve||prior.has(slotKey(item)))pickedSlots.set(slotKey(item),item);
+        }
+        rangeStatus.textContent=matchingRangeRows().length
+          ?`${matchingRangeRows().length} available time slot${matchingRangeRows().length===1?'':'s'}`
+          :'No available time slots were found.';
+        synchronize();
+      }catch(problem){
+        if(problem.name!=='AbortError')rangeStatus.textContent=problem.message;
+      }
+    }
+    for(const input of [rangeFrom,rangeTo].filter(Boolean)){
+      const update=()=>{clearTimeout(rangeTimer);rangeTimer=setTimeout(()=>loadRange(),140);};
+      input.addEventListener('input',update);input.addEventListener('change',update);
+    }
     start.addEventListener('click',()=>{
       const menu=start.closest('details');
       if(menu)menu.open=false;
@@ -730,8 +849,10 @@
       try{
         const saved=JSON.parse(sessionStorage.getItem(storageKey)||'null');
         if(saved){
+          if(saved.range)range={from:saved.range.from||'',to:saved.range.to||'',prior:saved.range.prior||[]};
           for(const slot of saved.slots){
-            if(slot.id?.startsWith('open:')&&slot.date>=region.dataset.today&&(!displayedDates.has(slot.date)||eligibleIds.has(slot.id))){
+            const inRange=range&&slot.date>=range.from&&slot.date<=range.to;
+            if(slot.id?.startsWith('open:')&&slot.date>=region.dataset.today&&(inRange||!displayedDates.has(slot.date)||eligibleIds.has(slot.id))){
               pickedSlots.set(slotKey(slot),slot);
             }
           }
@@ -740,7 +861,11 @@
     }
     if(timetable){
       try{
-        if(JSON.parse(sessionStorage.getItem(storageKey)||'null')?.active===true)activate({focus:false});
+        const saved=JSON.parse(sessionStorage.getItem(storageKey)||'null');
+        if(saved?.active===true){
+          activate({focus:false});
+          if(range?.from&&range?.to)loadRange({preserve:true});
+        }
       }catch{/* The user can still enter maintenance mode manually. */}
     }
   }

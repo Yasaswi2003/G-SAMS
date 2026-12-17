@@ -108,7 +108,8 @@
     }
 
     const dateOf = input => input.dataset.rtPeriod.split(':', 1)[0];
-    const cardOf = input => input.closest('label').nextElementSibling;
+    const cardOf = input => input.closest('.rt-pickable-slot')?.querySelector('.cu-slot-booked')
+        || input.closest('label')?.nextElementSibling;
     const normalized = value => value.toLowerCase().trim().replace(/\s+/g, ' ');
     const facultyMatches = (name, id) => {
         const query = normalized(state.faculty);
@@ -161,21 +162,33 @@
         return rangeRows.filter(period => state.range?.reference || !normalized(state.faculty) || facultyMatches(period.faculty, period.employee_id));
     }
 
-    function applyRangeSelection() {
+    function applyRangeSelection({replace = false} = {}) {
         const excluded = new Set(state.range.excluded);
-        state.selected = matchingRangeRows().filter(period => !excluded.has(period.key))
-            .map(period => ({key: period.key, room: period.room, campus: state.range.campus}));
+        const selected = new Map(replace ? [] : state.selected.map(item => [item.key, item]));
+        for (const period of matchingRangeRows()) {
+            if (excluded.has(period.key)) selected.delete(period.key);
+            else selected.set(period.key, {key: period.key, room: period.room, campus: state.range.campus});
+        }
+        state.selected = [...selected.values()];
         publish();
     }
 
     function changeRangeSelection(keys, checked) {
         const excluded = new Set(state.range.excluded);
         for (const key of keys) {
-            if (checked) excluded.delete(key);
-            else excluded.add(key);
+            const period = rangeRows.find(item => item.key === key);
+            if (checked) {
+                excluded.delete(key);
+                if (period) state.selected = [...new Map([...state.selected,
+                    {key: period.key, room: period.room, campus: state.range.campus}]
+                .map(item => [item.key, item])).values()];
+            } else {
+                excluded.add(key);
+                state.selected = state.selected.filter(item => item.key !== key);
+            }
         }
         state.range.excluded = [...excluded];
-        applyRangeSelection();
+        publish();
     }
 
     function synchronizeRange() {
@@ -259,7 +272,7 @@
             state.range.ready = true;
             state.range.campus = result.campus;
             state.range.roomCode = result.room_code;
-            applyRangeSelection();
+            applyRangeSelection({replace: true});
             if (!rangeRows.length) {
                 rangeStatus.textContent = range.reference
                     ? 'The selected class does not occur in this range. Clear Date Range and deselect it to include other booked classes.'
@@ -295,8 +308,13 @@
         }
         if (!timetable) return;
         if (search.value !== state.faculty) search.value = state.faculty;
+        if (!normalized(state.faculty)) state.filter = false;
         filter.checked = state.filter;
         filter.disabled = !normalized(state.faculty);
+        for (const bar of toolbars) {
+            const filterLabel = bar.querySelector('[data-rt-filter-label]');
+            if (filterLabel) filterLabel.hidden = !state.active || !normalized(state.faculty);
+        }
         synchronizeRange();
         const eligibleRangeKeys = state.range && rangeReady ? new Set(matchingRangeRows().map(period => period.key)) : null;
         for (const input of inputs) {
@@ -310,9 +328,10 @@
             label.classList.toggle('rt-period-selected', visible && chosen);
         }
         for (const card of timetable.querySelectorAll('.cu-slot-booked')) {
-            const input = card.previousElementSibling?.querySelector('[data-rt-period]');
+            const input = card.closest('.rt-pickable-slot')?.querySelector('[data-rt-period]');
+            const matchesFaculty = facultyMatches(card.dataset.teacher, card.dataset.teacherId);
             card.classList.toggle('rt-filtered', state.active && state.filter
-                && (!input || !match(input) || (eligibleRangeKeys && !eligibleRangeKeys.has(input.dataset.rtPeriod))));
+                && (!matchesFaculty || (input && eligibleRangeKeys && !eligibleRangeKeys.has(input.dataset.rtPeriod))));
         }
         for (const control of dayControls) updateBatch(control, available(control.dataset.rtDay), keys);
         if (state.range) {
@@ -1358,9 +1377,9 @@
     }
     search?.addEventListener('input', () => {
         state.faculty = search.value;
-        if (!normalized(state.faculty)) state.filter = false;
-        if (state.range && rangeReady) applyRangeSelection();
-        else publish();
+        // Apply filtering only after the user opts in for the current query.
+        state.filter = false;
+        publish();
     });
     filter?.addEventListener('change', () => {
         state.filter = filter.checked;
