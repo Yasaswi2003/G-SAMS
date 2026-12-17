@@ -9,7 +9,7 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.utils import timezone
 from usermanagement.models import User, UserGroups
-from .models import ClassroomBooking as Booking, ClassroomBookingHistory, ClassroomBookingLock, ClassroomBookingChangeRequest, ClassroomBookingNotification
+from .models import ClassroomBooking as Booking, ClassroomBookingHistory, ClassroomBookingLock, ClassroomBookingChangeRequest, ClassroomBookingNotification, ClassroomEmailDelivery
 from .class_utilization import _build_room_catalog as _build_master_room_catalog, get_current_semester
 
 
@@ -161,6 +161,43 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(self.act('HOD',b,'approve').status_code,403)
         b.booked_by=self.users['TEACHER'];b.requester_campus='HYD';b.save()
         self.assertEqual(self.act('HOD',b,'approve').status_code,404)
+
+    def test_hod_can_withdraw_own_pending_request_but_cannot_review_it(self):
+        response = self.submit('HOD')
+        self.assertEqual(response.status_code, 201, response.content)
+        booking = Booking.objects.get(pk=response.json()['booking_id'])
+        self.login('HOD')
+        html = self.client.get(reverse('classroom_requests')).content.decode()
+        self.assertIn('data-action="withdraw"', html)
+        self.assertNotIn('data-action="approve"', html)
+        self.assertEqual(self.act('HOD', booking, 'approve').status_code, 403)
+        self.assertEqual(self.act('HOD', booking, 'withdraw', comment='No longer needed').status_code, 200)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, 'withdrawn')
+
+    def test_hod_sees_request_by_room_campus_and_department_even_if_requester_campus_differs(self):
+        booking = self.booking()
+        booking.booking_source = 'hod_request'
+        booking.campus_code = 'VSP'
+        booking.requester_campus = 'HYD'
+        booking.save()
+        self.login('HOD')
+        self.assertContains(self.client.get(reverse('classroom_requests')), 'Extra teaching session')
+
+    def test_direct_booking_queues_confirmation_email_and_records_missing_sender(self):
+        from django.test import override_settings
+        with override_settings(EMAIL_HOST_USER='', DEFAULT_FROM_EMAIL='', EMAIL_HOST_PASSWORD=''):
+            response = self.submit('ADMIN')
+        self.assertEqual(response.status_code, 201, response.content)
+        delivery = ClassroomEmailDelivery.objects.get(event__startswith='booking:')
+        self.assertEqual(delivery.status, 'pending')
+        self.assertIn('submitted', delivery.subject.casefold())
+        from workspace.classroom_email import deliver
+        with override_settings(EMAIL_HOST_USER='', EMAIL_HOST_PASSWORD=''):
+            deliver(delivery.pk)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, 'failed')
+        self.assertIn('Email sender is not configured', delivery.last_error)
 
     def test_hoi_cannot_review_legacy_requests_and_is_campus_scoped(self):
         b=self.booking()
@@ -712,8 +749,9 @@ class BookingWorkflowTests(TestCase):
         for active in ('HOD','ADMIN','HOI'):
             self.login(active)
             html=self.client.get(reverse('classroom_requests')).content.decode()
-            for action in ('approve','confirm','request_changes','reject','edit','withdraw'):
+            for action in ('approve','confirm','request_changes','reject','edit'):
                 self.assertNotIn('data-action="'+action+'"',html)
+            self.assertEqual('data-action="withdraw"' in html, active == 'ADMIN')
 
     def test_stale_reviewer_revision_is_rejected_after_resubmission(self):
         booking=self.booking();original=booking.modified_at.isoformat()

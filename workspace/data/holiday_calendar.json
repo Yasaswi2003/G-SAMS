@@ -1,4 +1,29 @@
 {
   "schema_version": 1,
-  "years": {}
+  "years": {
+    "2027": {
+      "source": "GITAM Holiday Circular GDU/CAO/HR/4382/2026, dated 07-12-2026; common and campus-specific holidays only",
+      "holidays": [
+        {"name": "Sankranthi", "date": "2027-01-15", "category": "common", "campuses": []},
+        {"name": "Republic Day", "date": "2027-01-26", "category": "common", "campuses": []},
+        {"name": "Ramzan (Id-ul-Fitr)", "date": "2027-03-10", "category": "common", "campuses": []},
+        {"name": "Good Friday", "date": "2027-03-26", "category": "common", "campuses": []},
+        {"name": "Ugadi", "date": "2027-04-07", "category": "common", "campuses": []},
+        {"name": "Dr. B R Ambedkar Jayanthi", "date": "2027-04-14", "category": "common", "campuses": []},
+        {"name": "Bakrid (Id-ul-Zuha)", "date": "2027-05-17", "category": "common", "campuses": []},
+        {"name": "Independence Day", "date": "2027-08-15", "category": "common", "campuses": []},
+        {"name": "Vinayaka Chaturdhi", "date": "2027-09-04", "category": "common", "campuses": []},
+        {"name": "Mahatma Gandhi Jayanthi", "date": "2027-10-02", "category": "common", "campuses": []},
+        {"name": "Vijayadasami", "date": "2027-10-09", "category": "common", "campuses": []},
+        {"name": "Deepavali", "date": "2027-10-29", "category": "common", "campuses": []},
+        {"name": "Christmas", "date": "2027-12-25", "category": "common", "campuses": []},
+        {"name": "Sri Rama Navami", "date": "2027-04-15", "category": "campus", "campuses": ["VSP"]},
+        {"name": "Srikrishna Janmashtami", "date": "2027-08-24", "category": "campus", "campuses": ["VSP"]},
+        {"name": "Bonalu", "date": "2027-08-02", "category": "campus", "campuses": ["HYD"]},
+        {"name": "Bathukamma", "date": "2027-10-07", "category": "campus", "campuses": ["HYD"]},
+        {"name": "Basava Jayanthi", "date": "2027-05-09", "category": "campus", "campuses": ["BLR"]},
+        {"name": "Kannada Rajyothsava", "date": "2027-11-01", "category": "campus", "campuses": ["BLR"]}
+      ]
+    }
+  }
 }

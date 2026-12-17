@@ -74,15 +74,9 @@
                     <button type="button" data-cm-view="{{ record.pk }}">View</button>
                     {% if can_manage_maintenance and record.state == 'open' %}
                     <button type="button" data-cm-edit="{{ record.pk }}">Edit</button>
-                    <button type="button" data-cm-finish="complete" data-url="{% url 'finish_classroom_maintenance' record.pk %}">End</button>
+                    <button type="button" data-cm-finish="complete" data-record="{{ record.pk }}" data-url="{% url 'finish_classroom_maintenance' record.pk %}">End</button>
                     {% endif %}
                 </div>
-                {% if record.affected_classes %}
-                <details>
-                    <summary>Affected classes</summary>
-                    <ul>{% for period in record.affected_classes %}<li>{{ period.date }} {{ period.start }}?{{ period.end }} &middot; {{ period.faculty }} ({{ period.faculty_id }}) &middot; {{ period.subject_code }} {{ period.subject }} &middot; {{ period.room }}</li>{% endfor %}</ul>
-                </details>
-                {% endif %}
             </td>
         </tr>
         {% empty %}<tr><td colspan="7">No maintenance schedules match these filters.</td></tr>{% endfor %}

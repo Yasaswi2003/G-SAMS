@@ -87,6 +87,16 @@
     return `${review.room_codes.length} classrooms are now under maintenance`;
   }
 
+  function maintenanceEndedTitle(record) {
+    if (record?.scope === 'building') return `${record.building_name} maintenance has ended`;
+    if (record?.scope === 'floor' && record.floor && record.floor !== '__unrecorded__') {
+      return `Floor ${record.floor} maintenance has ended`;
+    }
+    if (record?.room_codes?.length === 1) return `Room ${record.room_codes[0]} maintenance has ended`;
+    if (record?.room_codes?.length > 1) return `Maintenance ended for ${record.room_codes.length} classrooms`;
+    return 'Maintenance has ended';
+  }
+
   async function runMaintenance(work, {review = false, successTitle = 'Maintenance scheduled'} = {}) {
     if (maintenancePending) return;
     maintenancePending = true;
@@ -884,26 +894,6 @@
         const message=canAcknowledge?'This maintenance overlaps existing classes or approved bookings. Their reservations will stay in place.':review.blocking?'Resolve other overlapping classes or approved bookings before submitting.':'The listed bookings will retain their current status.';
         content.append(node('p',message),expandable('View affected classes and bookings ('+review.affected.length+')',affectedTable(review.affected)));
       }
-      if (review.transfer_room && !payload.recurrence && start && expected) {
-        const move = node('button', 'Open Room Transfer to resolve conflicts');
-        move.type = 'button';
-        move.className = 'cm-primary';
-        move.addEventListener('click', () => {
-          const url = new URL(dialog.dataset.transferUrl, location.origin);
-          url.search = new URLSearchParams({room: review.transfer_room, date: start.slice(0, 10), transfer: 'running',
-            timetable_popup: '1', maintenance_transfer: '1'});
-          window.top.sessionStorage.setItem('gsams-maintenance-transfer', JSON.stringify({
-            room: review.transfer_room, campus: review.transfer_room.split('|')[0],
-            location: review.campus + ' · ' + review.building + ' · ' + review.room_codes.join(', '),
-            start_date: start.slice(0, 10), start_time: start.slice(11, 16),
-            end_date: expected.slice(0, 10), end_time: expected.slice(11, 16),
-            description: payload.description || '',
-            schedule: {selections: payload.selections, reasons: payload.reasons, duration: payload.duration},
-          }));
-          window.top.location.assign(url);
-        });
-        content.append(move);
-      }
       if(canAcknowledge){
         const label=node('label');label.className='cm-overlap-acknowledgement';
         label.append(acknowledgement,document.createTextNode('I acknowledge the overlaps and want to submit this maintenance.'));
@@ -1074,8 +1064,15 @@
       preConfirm:async reason=>{try{return await send(button.dataset.url,{action,reason,token:button.dataset.token,rooms});}catch(problem){Swal.showValidationMessage(problem.message);return false;}}});
     if(result.isConfirmed){
       if (action === 'undo') updates?.postMessage({type:'saved'});
-      await maintenanceAlert({icon:'success',title:result.value.message,confirmButtonColor:'#007367',
-        customClass:{container:'cm-finish-layer',popup:'cm-success-popup'}});
+      if (action === 'complete') {
+        const record = records[button.dataset.record];
+        await maintenanceAlert({width:460,titleText:maintenanceEndedTitle(record),html:maintenanceScene(true),
+          confirmButtonText:'OK',confirmButtonColor:'#007367',allowOutsideClick:false,
+          customClass:{container:'cm-finish-layer',popup:'cm-maintenance-popup'}});
+      } else {
+        await maintenanceAlert({icon:'success',title:result.value.message,confirmButtonColor:'#007367',
+          customClass:{container:'cm-finish-layer',popup:'cm-success-popup'}});
+      }
       reload();
     }
   }

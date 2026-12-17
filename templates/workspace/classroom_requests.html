@@ -4,14 +4,14 @@
 <link rel="stylesheet" href="{% static 'user/css/classroom_requests.css' %}?v=backdrop-3">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-11">
-<link rel="stylesheet" href="{% static 'user/css/booking_management.css' %}?v=management-9">
+<link rel="stylesheet" href="{% static 'user/css/booking_management.css' %}?v=management-10">
 <link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
 {% endblock %}
 {% block late_typography %}{% endblock %}
 {% block body %}
 <main class="classroom-design bw{% if booking_role == 'TEACHER' %} bw-teacher{% endif %}">
 <div class="bw-hero"><div><h1>Classroom Booking Management</h1>
-</div>{% if booking_role == 'HOD' %}<a class="bw-clear-button" href="{% url 'class_utilization' %}">Book a Classroom</a>{% endif %}</div>
+</div></div>
 <div id="bw-message" class="bw-notice" role="status" hidden></div>
 <section class="bw-card" id="bw-requests-panel"><h2>{% if booking_role == 'TEACHER' %}My Booking Requests{% elif booking_role == 'HOD' %}Department Booking Requests{% elif booking_role == 'HOI' %}Institution-wide Booking Overview{% else %}All Booking Requests{% endif %}</h2>
 <form method="get" class="bw-grid bw-filters">
@@ -32,7 +32,7 @@
 <td data-label="Booking Status"><span class="bw-badge bw-{{ b.status }}">{{ b.tracking_status_label }}</span></td>
 
 <td data-label="Actions" class="bw-action-cell"><div class="bw-actions"><button type="button" data-view="{{ b.pk }}" aria-haspopup="dialog">View</button>
-{% if booking_role == 'DOI' and b.status == 'pending' or booking_role == 'DOI' and b.status == 'hod_approved' or booking_role == 'DOI' and b.status == 'confirmed' or booking_role == 'ADMIN' and b.status == 'pending' or booking_role == 'ADMIN' and b.status == 'hod_approved' or booking_role == 'ADMIN' and b.status == 'confirmed' or booking_role == 'HOD' and b.status == 'pending' %}<button type="button" class="bw-more-toggle" data-booking-menu="bw-menu-{{ b.pk }}" aria-haspopup="menu" aria-controls="bw-menu-{{ b.pk }}" aria-expanded="false" aria-label="More actions for request {{ b.pk }}">More <span aria-hidden="true">&#8942;</span></button>{% endif %}
+{% if booking_role == 'DOI' and b.status == 'pending' or booking_role == 'DOI' and b.status == 'hod_approved' or booking_role == 'DOI' and b.status == 'confirmed' or booking_role == 'ADMIN' and b.status == 'pending' or booking_role == 'ADMIN' and b.status == 'hod_approved' or booking_role == 'ADMIN' and b.status == 'confirmed' or booking_role == 'CAMPUS_ADMIN' and b.status == 'pending' or booking_role == 'CAMPUS_ADMIN' and b.status == 'hod_approved' or booking_role == 'CAMPUS_ADMIN' and b.status == 'confirmed' or booking_role == 'HOD' and b.status == 'pending' %}<button type="button" class="bw-more-toggle" data-booking-menu="bw-menu-{{ b.pk }}" aria-haspopup="menu" aria-controls="bw-menu-{{ b.pk }}" aria-expanded="false" aria-label="More actions for request {{ b.pk }}">More <span aria-hidden="true">&#8942;</span></button>{% endif %}
 <template id="bw-detail-{{ b.pk }}"><div class="bw-detail-content">
 <h3>Booking Information</h3>
 <div class="bw-detail-grid bw-booking-info">
@@ -57,7 +57,7 @@
 <dl><dt>Current status</dt><dd><span class="bw-badge bw-{{ b.status }}">{{ b.tracking_status_label }}</span></dd></dl>
 <dl><dt>Submitted</dt><dd>{{ b.created_at|date:'d M Y h:i A' }}</dd></dl>
 <dl><dt>Subject</dt><dd>{{ b.subject_name|default:'Not specified' }}{% if b.subject_code %} ({{ b.subject_code }}){% endif %}</dd></dl>
-<dl><dt>Source</dt><dd>{% if b.booking_source == 'hod_request' %}HOD Request{% elif b.booking_source == 'doi_direct' %}DOI Direct Booking{% elif b.booking_source == 'admin_direct' %}Admin Direct Booking{% elif b.booking_source == 'hoi_direct' %}HOI Direct Booking{% elif b.booking_source == 'hod_direct' %}HOD Direct Booking{% else %}Teacher Request{% endif %}</dd></dl>
+<dl><dt>Source</dt><dd>{% if b.booking_source == 'hod_request' %}HOD Request{% elif b.booking_source == 'doi_request' %}DOI Request{% elif b.booking_source == 'admin_request' %}Admin Request{% elif b.booking_source == 'doi_direct' %}DOI Direct Booking{% elif b.booking_source == 'admin_direct' %}Admin Direct Booking{% elif b.booking_source == 'hoi_direct' %}HOI Direct Booking{% elif b.booking_source == 'hod_direct' %}HOD Direct Booking{% else %}Teacher Request{% endif %}</dd></dl>
 </div>
 <div class="bw-purpose-popover" id="bw-purpose-{{ b.pk }}" popover tabindex="0" role="region" aria-label="Full booking purpose">
     <strong>Booking Purpose</strong><p>{{ b.purpose }}</p>
@@ -66,7 +66,7 @@
 <section class="bw-audit" aria-label="Approval Information">
 <button type="button" class="bw-timeline-toggle" aria-expanded="false" aria-controls="bw-approval-{{ b.pk }}">Approval Information <span aria-hidden="true">&#8964;</span></button>
 <div class="bw-timeline-collapse" id="bw-approval-{{ b.pk }}" inert><div class="bw-timeline-events"><dl class="bw-detail-grid">
-{% if b.booking_source == "hod_request" or b.booking_source == "doi_direct" %}<div><dt>Decision</dt><dd>{{ b.management_status_label }}</dd></div><div><dt>DOI reviewer</dt><dd>{{ b.reviewed_by|default:"Pending" }}{% if b.reviewed_at %}<small>{{ b.reviewed_at|date:"d M Y h:i A" }}</small>{% endif %}</dd></div><div><dt>DOI comments</dt><dd>{{ b.review_comment|default:"No comment" }}</dd></div>{% else %}<div><dt>HOD review status</dt><dd>{{ b.hod_decision_label }}<small>Assigned HOD: {{ b.assigned_hod_names }}</small></dd></div><div><dt>Admin review status</dt><dd>{{ b.admin_decision_label }}</dd></div>
+{% if b.booking_source == "doi_request" or b.booking_source == "admin_request" %}<div><dt>Decision</dt><dd>{{ b.management_status_label }}</dd></div><div><dt>Admin / Campus Admin reviewer</dt><dd>{{ b.admin_decided_by|default:"Pending" }}{% if b.admin_decided_at %}<small>{{ b.admin_decided_at|date:"d M Y h:i A" }}</small>{% endif %}</dd></div><div><dt>Admin comments</dt><dd>{{ b.admin_comment|default:"No comment" }}</dd></div>{% elif b.booking_source == "doi_direct" or b.booking_source == "admin_direct" %}<div><dt>Decision</dt><dd>{{ b.management_status_label }}</dd></div><div><dt>Approved / confirmed by</dt><dd>{{ b.confirmed_by.get_full_name|default:b.confirmed_by.username|default:"Not recorded" }}{% if b.confirmed_at %}<small>{{ b.confirmed_at|date:"d M Y h:i A" }}</small>{% endif %}</dd></div><div><dt>Approval</dt><dd>No additional approval required for a direct booking.</dd></div>{% elif b.booking_source == "hod_request" %}<div><dt>Decision</dt><dd>{{ b.management_status_label }}</dd></div><div><dt>DOI reviewer</dt><dd>{{ b.reviewed_by|default:"Pending" }}{% if b.reviewed_at %}<small>{{ b.reviewed_at|date:"d M Y h:i A" }}</small>{% endif %}</dd></div><div><dt>DOI comments</dt><dd>{{ b.review_comment|default:"No comment" }}</dd></div>{% else %}<div><dt>HOD review status</dt><dd>{{ b.hod_decision_label }}<small>Assigned HOD: {{ b.assigned_hod_names }}</small></dd></div><div><dt>Admin review status</dt><dd>{{ b.admin_decision_label }}</dd></div>
 <div><dt>HOD reviewer</dt><dd>{% if b.reviewed_by %}{{ b.reviewed_by.get_full_name|default:b.reviewed_by.username }}{% else %}Not reviewed{% endif %}{% if b.reviewed_at %}<small>{{ b.reviewed_at|date:'d M Y h:i A' }}</small>{% endif %}</dd></div>
 <div><dt>Admin reviewer</dt><dd>{% if b.admin_decided_by %}{{ b.admin_decided_by.get_full_name|default:b.admin_decided_by.username }}{% else %}Not reviewed{% endif %}{% if b.admin_decided_at %}<small>{{ b.admin_decided_at|date:'d M Y h:i A' }}</small>{% endif %}</dd></div>
 <div><dt>Approved / confirmed by</dt><dd>{% if b.confirmed_by %}{{ b.confirmed_by.get_full_name|default:b.confirmed_by.username }}{% else %}Not confirmed{% endif %}{% if b.confirmed_at %}<small>{{ b.confirmed_at|date:'d M Y h:i A' }}</small>{% endif %}</dd></div>
@@ -82,13 +82,23 @@
 {% for change in b.change_requests.all %}<section class="bw-proposal"><h3>{{ change.get_kind_display }} request &middot; {{ change.get_status_display }}</h3><p>{{ change.reason }}<br>Requested {{ change.created_at|date:'d M Y H:i' }}</p>{% if change.kind == 'amendment' %}<dl class="bw-detail-grid"><div><dt>Proposed classroom</dt><dd>{{ change.proposed_values.campus }} / {{ change.proposed_values.building_name }} / {{ change.proposed_values.room_name }}</dd></div><div><dt>Proposed date / time</dt><dd>{{ change.proposed_values.booking_date }} &middot; {{ change.proposed_values.from_time }} &ndash; {{ change.proposed_values.to_time }}</dd></div><div><dt>Proposed purpose</dt><dd>{{ change.proposed_values.purpose }}</dd></div></dl>{% endif %}{% if change.reviewed_at %}<p>Admin decision: {{ change.get_status_display }} &middot; {{ change.reviewed_at|date:'d M Y H:i' }}<br>{{ change.review_comment }}</p>{% else %}<p>The original confirmed booking stays active while Admin reviews this request.</p>{% endif %}</section>{% endfor %}
 </section>
 </div></template>
-{% if booking_role == 'DOI' and b.status == 'pending' or booking_role == 'DOI' and b.status == 'hod_approved' or booking_role == 'DOI' and b.status == 'confirmed' or booking_role == 'ADMIN' and b.status == 'pending' or booking_role == 'ADMIN' and b.status == 'hod_approved' or booking_role == 'ADMIN' and b.status == 'confirmed' or booking_role == 'HOD' and b.status == 'pending' %}<dialog class="bw-row-menu" id="bw-menu-{{ b.pk }}" role="menu" aria-label="Actions for request {{ b.pk }}">
-{% if b.status == 'pending' %}
-{% if booking_role == 'HOD' %}<button type="button" class="bw-menu-primary" role="menuitem" data-action="approve" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Approve</button>{% else %}<button type="button" class="bw-menu-primary" role="menuitem" data-action="confirm" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Approve / Confirm</button>{% endif %}
+{% if booking_role == 'DOI' and b.status == 'pending' or booking_role == 'DOI' and b.status == 'hod_approved' or booking_role == 'DOI' and b.status == 'confirmed' or booking_role == 'ADMIN' and b.status == 'pending' or booking_role == 'ADMIN' and b.status == 'hod_approved' or booking_role == 'ADMIN' and b.status == 'confirmed' or booking_role == 'CAMPUS_ADMIN' and b.status == 'pending' or booking_role == 'CAMPUS_ADMIN' and b.status == 'hod_approved' or booking_role == 'CAMPUS_ADMIN' and b.status == 'confirmed' or booking_role == 'HOD' and b.status == 'pending' %}<dialog class="bw-row-menu" id="bw-menu-{{ b.pk }}" role="menu" aria-label="Actions for request {{ b.pk }}">
+{% if booking_role == 'HOD' and b.booked_by_id == request.user.pk %}
+<button type="button" class="bw-menu-danger" role="menuitem" data-action="withdraw" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Withdraw Request</button>
+{% elif b.status == 'pending' and booking_role == 'DOI' and b.booking_source == 'doi_request' %}
+<button type="button" class="bw-menu-danger" role="menuitem" data-action="withdraw" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Withdraw Request</button>
+{% elif b.status == 'pending' and b.booking_source == 'admin_request' and b.booked_by_id == request.user.pk %}
+<button type="button" class="bw-menu-danger" role="menuitem" data-action="withdraw" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Withdraw Request</button>
+{% elif b.status == 'pending' and b.booking_source == 'doi_request' and b.booked_by_id == request.user.pk %}
+<button type="button" class="bw-menu-danger" role="menuitem" data-action="withdraw" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Withdraw Request</button>
+{% elif b.status == 'pending' and b.booking_source == 'doi_request' or b.status == 'pending' and b.booking_source == 'admin_request' %}
+{% if booking_role == 'ADMIN' or booking_role == 'CAMPUS_ADMIN' %}<button type="button" class="bw-menu-primary" role="menuitem" data-action="confirm" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Approve / Confirm</button><button type="button" class="bw-menu-changes" role="menuitem" data-action="request_changes" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Request Changes</button><button type="button" class="bw-menu-danger" role="menuitem" data-action="reject" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Reject</button>{% endif %}
+{% elif b.status == 'pending' %}
+{% if booking_role == 'HOD' or booking_role == 'DOI' and b.booking_source == 'hod_request' %}<button type="button" class="bw-menu-primary" role="menuitem" data-action="approve" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Approve</button>{% else %}<button type="button" class="bw-menu-primary" role="menuitem" data-action="confirm" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Approve / Confirm</button>{% endif %}
 <button type="button" class="bw-menu-changes" role="menuitem" data-action="request_changes" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Request Changes</button>
 <button type="button" class="bw-menu-danger" role="menuitem" data-action="reject" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Reject</button>
 {% endif %}
-{% if booking_role == 'ADMIN' or booking_role == 'DOI' %}{% if b.status == 'pending' or b.status == 'hod_approved' or b.status == 'confirmed' %}<button type="button" class="bw-menu-danger" role="menuitem" data-action="withdraw" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Withdraw</button>{% endif %}{% endif %}
+{% if booking_role == 'ADMIN' or booking_role == 'CAMPUS_ADMIN' or booking_role == 'DOI' and b.booking_source != 'doi_request' %}{% if b.status == 'pending' or b.status == 'hod_approved' or b.status == 'confirmed' %}<button type="button" class="bw-menu-danger" role="menuitem" data-action="withdraw" data-id="{{ b.pk }}" data-revision="{{ b.modified_at.isoformat }}">Withdraw</button>{% endif %}{% endif %}
 </dialog>{% endif %}
 </div></td></tr>
 {% empty %}<tr><td colspan="6">No matching requests within your assigned access.</td></tr>{% endfor %}
@@ -196,8 +206,9 @@ function bindPurposePreview(){
  });
  popover.addEventListener('beforetoggle',event=>{if(event.newState==='open')requestAnimationFrame(position);});
 }
-viewDialog.addEventListener('scroll',()=>{
- const popover=viewDialog.querySelector('.bw-purpose-popover:popover-open');
+const viewContent=document.getElementById('bw-view-content');
+viewContent.addEventListener('scroll',()=>{
+ const popover=viewContent.querySelector('.bw-purpose-popover:popover-open');
  popover?.hidePopover();
 });
 let viewReturnFocus=null,viewScroll={x:0,y:0};
@@ -210,7 +221,7 @@ document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener
  bindPurposePreview();
  viewDialog.showModal();
  document.getElementById('bw-view-title').focus({preventScroll:true});
- viewDialog.scrollTop=0;
+ viewContent.scrollTop=0;
  if(button.dataset.showHistory==='true')document.querySelector('#bw-view-content .bw-audit').scrollIntoView({block:'start'});
 }));
 document.getElementById('bw-view-close').addEventListener('click',()=>viewDialog.close());

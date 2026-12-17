@@ -30,10 +30,22 @@ def transfer_access(view):
     @login_required
     @wraps(view)
     def guarded(request, *args, **kwargs):
-        if role(request.user) not in CLASSROOM_OPERATOR_ROLES:
+        if role(request.user) not in (*CLASSROOM_OPERATOR_ROLES, 'CAMPUS_ADMIN'):
             return HttpResponseForbidden('Room transfers require DOI or Admin access.')
         return view(request, *args, **kwargs)
     return guarded
+
+
+def user_scope_room(user, room):
+    from .booking_workflow import campus_key, role
+    active_role = role(user)
+    if active_role != 'DOI' and (not user.campus or campus_key(room.get('campus')) != campus_key(user.campus)):
+        return False
+    if active_role in ('ADMIN', 'CAMPUS_ADMIN'):
+        return True
+    if active_role == 'DOI':
+        return True
+    return False
 
 
 def faculty_details(empid):
@@ -124,6 +136,8 @@ def read_occurrence(token, user, catalog, *, saved=False, trusted=False):
                 and item['weekday'] == cu.DAYS[day.weekday()]), None)
     if row is None or not row['room_key']:
         raise ValueError('The original class or classroom is no longer scheduled.')
+    if not user_scope_room(user, by_key[row['room_key']]):
+        raise ValueError('This class is outside your authorized campus or department.')
     start, end = time.fromisoformat(row['exact_start']), time.fromisoformat(row['exact_end'])
     if not saved and datetime.combine(day, start) <= local_now().replace(tzinfo=None):
         raise ValueError('Past or in-progress classes cannot be transferred.')
@@ -255,6 +269,10 @@ def classroom_transfer(request, manage=False):
     reconcile_expired(today)
     records = ClassroomTransferRequest.objects.all()
     legacy = ClassroomTransfer.objects.active().filter(request__isnull=True)
+    campus = str(request.user.campus or '').strip()
+    if campus:
+        records = records.filter(campus__iexact=campus)
+        legacy = legacy.filter(Q(original_room_key__istartswith=campus + '|') | Q(destination_room_key__istartswith=campus + '|'))
     counts = dict(records.order_by().values_list('status').annotate(total=Count('pk')))
     outdated = Q(status='completed', transfer_type='temporary', end_date__lt=today)
     awaiting_expiry = records.filter(outdated).count()
@@ -321,7 +339,7 @@ def classroom_transfer(request, manage=False):
     remaining = request.GET.copy()
     remaining.pop('page', None)
     drafts = list(ClassroomTransferRequest.objects.filter(
-        initiated_by=request.user, status__in=('draft', 'pending', 'failed'),
+        initiated_by=request.user, status__in=('draft', 'pending', 'failed'), campus__iexact=request.user.campus or '',
     ))
     for draft in drafts:
         draft.display_subject = draft.subject
@@ -334,7 +352,7 @@ def classroom_transfer(request, manage=False):
     context = {
         'history': Paginator(legacy, 15).get_page(request.GET.get('legacy_page')),
         'records': page, 'drafts': drafts, 'today': today, 'reasons': REASONS,
-        'restoration_alerts': ClassroomTransferRequest.objects.filter(status='expired', data__has_key='restoration_alerts'),
+        'restoration_alerts': records.filter(status='expired', data__has_key='restoration_alerts'),
         'statuses': tuple(lifecycle) if manage else ('draft', 'pending', 'completed', 'cancelled', 'failed', 'expired'),
         'manage': manage, 'transfer_totals': totals, 'managed_total': sum(totals.values()) + legacy.count(),
         'filters': filters, 'page_query': remaining.urlencode(),
@@ -474,7 +492,7 @@ def transfer_timetable(request):
 def make_grid(schedules, days, faculty, user, catalog, *, workflow=False):
     now = local_now().replace(tzinfo=None)
     rooms, by_key, aliases = catalog
-    candidates = campus_classrooms(rooms, faculty['campus'])
+    candidates = [room for room in campus_classrooms(rooms, faculty['campus']) if user_scope_room(user, room)]
     events = {}
     seen = set()
     schedules_by_term = {}

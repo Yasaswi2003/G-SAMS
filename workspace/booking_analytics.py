@@ -40,7 +40,7 @@ def _compact_timetable(grouped):
     return compact
 
 
-def build_analytics(params, *, snapshot=False, catalog=None, timetable_cache=None):
+def build_analytics(params, *, snapshot=False, catalog=None, timetable_cache=None, user=None):
     from . import class_utilization as cu
     today = date.today()
     start = date.fromisoformat(params.get('start') or (today - timedelta(days=today.weekday())).isoformat())
@@ -48,12 +48,18 @@ def build_analytics(params, *, snapshot=False, catalog=None, timetable_cache=Non
     if end < start or (end-start).days > 365:
         raise ValueError('Choose a date range of up to 366 days.')
     qs = Booking.objects.filter(booking_date__range=(start,end), is_active=True)
+    if user and role(user) == 'HOD':
+        qs = qs.filter(campus_code__iexact=user.campus or '', requester_department__iexact=user.dept_code or '')
     for field, lookup in [('campus','campus_code__iexact'),('department','requester_department__iexact'),('building','building_name__icontains'),('room','room_code__iexact'),('status','status')]:
         if snapshot and field in ('campus', 'building'):
             continue
         if params.get(field):
             qs = qs.filter(**{('room_key' if field=='room' and '|' in params[field] else lookup):params[field]})
     rooms, by_key, aliases = catalog if catalog is not None else cu._load_room_catalog()
+    if user and role(user) == 'HOD':
+        rooms = [room for room in rooms if cu._normalise(room['campus']) == cu._normalise(user.campus)]
+        by_key = {key: room for key, room in by_key.items() if cu._normalise(room['campus']) == cu._normalise(user.campus)}
+        aliases = {alias: keys & by_key.keys() for alias, keys in aliases.items()}
     rooms = [r for r in rooms if (not params.get('campus') or cu._normalise(r['campus']) == cu._normalise(params['campus']))
              and (not params.get('building') or cu._normalise(params['building']) == cu._normalise(r['building_code'])
                   or (cu._normalise(params['building']) == cu._normalise(r['building']) if snapshot
@@ -381,8 +387,8 @@ def _semester_to_date_range(day):
 @login_required
 @require_GET
 def analytics_page(request):
-    if role(request.user) != 'ADMIN':
-        return HttpResponseForbidden('Only Admin can access booking analytics.')
+    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'HOD'):
+        return HttpResponseForbidden('Booking analytics access is not available for this role.')
     from . import class_utilization as cu
     now = timezone.now()
     today = timezone.localdate(now) if timezone.is_aware(now) else now.date()
@@ -396,6 +402,9 @@ def analytics_page(request):
         'filters': {key: request.GET.get('util_' + key, '').strip() for key in ('campus', 'building')},
     }
     filters = context['filters']
+    if role(request.user) == 'HOD':
+        filters['campus'] = request.user.campus or ''
+        filters['department'] = request.user.dept_code or ''
     try:
         start, end = date.fromisoformat(context['start']), date.fromisoformat(context['end'])
         if not 0 <= (end - start).days <= 365:
@@ -410,7 +419,7 @@ def analytics_page(request):
     timetable_cache = {}
     def snapshot(first, last, location):
         return build_analytics({'start': first.isoformat(), 'end': last.isoformat(), **location},
-                               snapshot=True, catalog=catalog, timetable_cache=timetable_cache)
+                               snapshot=True, catalog=catalog, timetable_cache=timetable_cache, user=request.user)
 
     try:
         try:
@@ -419,6 +428,11 @@ def analytics_page(request):
             catalog = [], {}, {}
             context['catalog_unavailable'] = True
         rooms, _, _ = catalog
+        if role(request.user) == 'HOD':
+            rooms = [room for room in rooms if cu._normalise(room['campus']) == cu._normalise(request.user.campus)]
+            catalog = (rooms, {key: room for key, room in catalog[1].items()
+                               if cu._normalise(room['campus']) == cu._normalise(request.user.campus)}, catalog[2])
+            context['campuses'] = sorted({room['campus'] for room in rooms})
         pairs = sorted({(room['campus'], room['building']) for room in rooms})
         context['campuses'] = sorted({campus for campus, _ in pairs})
         context['building_options'] = pairs
@@ -599,7 +613,11 @@ def analytics_data(request):
     if role(request.user) != 'ADMIN':
         return JsonResponse({'error':'Only Admin can access booking analytics.'},status=403)
     try:
-        return JsonResponse(build_analytics(request.GET))
+        params = request.GET.copy()
+        if role(request.user) == 'HOD':
+            params['campus'] = request.user.campus or ''
+            params['department'] = request.user.dept_code or ''
+        return JsonResponse(build_analytics(params, user=request.user))
     except (ValueError,TypeError) as error:
         return JsonResponse({'error':str(error)},status=400)
     except DatabaseError:

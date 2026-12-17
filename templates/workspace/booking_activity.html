@@ -22,6 +22,7 @@
       <article class="bn-item">
         <div class="bn-item-heading"><h2>{{ delivery.subject }}</h2><span>{{ delivery.status|capfirst }}</span></div>
         <small>{{ delivery.recipient }} &middot; {{ delivery.notification_type|capfirst }} &middot; {{ delivery.created_at|date:'d M Y H:i' }}</small>
+        {% if delivery.last_error %}<p role="status">Delivery failed: {{ delivery.last_error }}</p>{% endif %}
         <details><summary>View notification</summary>{{ delivery.body|linebreaks }}</details>
       </article>
     {% empty %}<p>No email notifications within your access.</p>{% endfor %}

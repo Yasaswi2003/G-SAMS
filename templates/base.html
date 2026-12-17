@@ -284,15 +284,6 @@
           </span>
         </div>
         <ul class="nav-links">
-            <li>
-                <a href="/dashboard">
-                <i class="bx bx-grid-alt"></i>
-                <span class="link_name">Dashboard</span>
-                </a>
-                <ul class="sub-menu blank">
-                    <li><a class="link_name" href="/">Dashboard</a></li>
-                </ul>
-            </li>
             {% if request.user|has_groups:"ADMIN"  %}
                 <li>
                     <a href="/workspace/building">
@@ -393,7 +384,7 @@
                     </ul>
                 </li>
             {% endif  %}
-            {% if request.user|has_groups:"ADMIN" %}
+            {% if request.user|has_groups:"ADMIN,HOD" %}
             <li class="sidebar-divider" aria-hidden="true"></li>
             {% with page_name=request.resolver_match.url_name %}
             <li class="admin-booking-group">
@@ -405,8 +396,8 @@
                     <ul class="admin-booking-children" aria-label="Booking Analytics pages">
                         <li><a href="{% url 'class_utilization' %}" {% if page_name == 'class_utilization' %}aria-current="page"{% endif %}><i class="bx bx-calendar"></i><span class="link_name">Class Utilization</span></a></li>
                         <li><a href="{% url 'classroom_requests' %}" {% if page_name == 'classroom_requests' %}aria-current="page"{% endif %}><i class="bx bx-task"></i><span class="link_name">Classroom Requests</span></a></li>
-                        <li><a href="{% url 'classroom_maintenance' %}" {% if page_name == 'classroom_maintenance' %}aria-current="page"{% endif %}><i class="bx bx-wrench"></i><span class="link_name">Manage Maintenance</span></a></li>
-                        <li><a href="{% url 'room_transfer_history' %}" {% if page_name == 'room_transfer_history' %}aria-current="page"{% endif %}><i class="bx bx-history" aria-hidden="true"></i><span class="link_name">Transfer History</span></a></li>
+                        {% if request.user|has_groups:"ADMIN" %}<li><a href="{% url 'classroom_maintenance' %}" {% if page_name == 'classroom_maintenance' %}aria-current="page"{% endif %}><i class="bx bx-wrench"></i><span class="link_name">Manage Maintenance</span></a></li>{% endif %}
+                        {% if request.user|has_groups:"ADMIN" %}<li><a href="{% url 'room_transfer_history' %}" {% if page_name == 'room_transfer_history' %}aria-current="page"{% endif %}><i class="bx bx-history" aria-hidden="true"></i><span class="link_name">Transfer History</span></a></li>{% endif %}
                     </ul>
                 </details>
             </li>
@@ -423,14 +414,6 @@
                         <li><a class="link_name" href="/workspace/class_utilization">Class Utilization</a></li>
                     </ul>
                 </li>
-                {% if request.user|has_groups:"DOI,HOI" %}
-                <li><a href="{% url 'classroom_maintenance' %}"><i class="bx bx-wrench"></i><span class="link_name">Maintenance</span></a></li>
-                {% endif %}
-                {% if request.user|has_groups:"DOI,HOD,HOI" %}
-                <li>
-                    <a href="{% url 'room_transfer_history' %}" {% if request.resolver_match.url_name == 'room_transfer_history' %}aria-current="page"{% endif %}><i class="bx bx-history" aria-hidden="true"></i><span class="link_name">Transfer History</span></a>
-                </li>
-                {% endif %}
                 {% if request.user|has_groups:"DOI,HOD,HOI" %}
                 <li>
                     <a href="/workspace/classroom_requests">
@@ -440,6 +423,22 @@
                     <ul class="sub-menu blank">
                         <li><a class="link_name" href="/workspace/classroom_requests">Classroom Requests</a></li>
                     </ul>
+                </li>
+                {% endif %}
+                {% if request.user|has_groups:"DOI" %}
+                <li>
+                    <a href="{% url 'classroom_maintenance' %}" {% if page_name == 'classroom_maintenance' %}aria-current="page"{% endif %}>
+                        <i class="bx bx-wrench"></i>
+                        <span class="link_name">Manage Maintenance</span>
+                    </a>
+                    <ul class="sub-menu blank"><li><a class="link_name" href="{% url 'classroom_maintenance' %}">Manage Maintenance</a></li></ul>
+                </li>
+                <li>
+                    <a href="{% url 'room_transfer_history' %}" {% if page_name == 'room_transfer_history' %}aria-current="page"{% endif %}>
+                        <i class="bx bx-history"></i>
+                        <span class="link_name">Transfer History</span>
+                    </a>
+                    <ul class="sub-menu blank"><li><a class="link_name" href="{% url 'room_transfer_history' %}">Transfer History</a></li></ul>
                 </li>
                 {% endif %}
             {% endif %}
@@ -458,6 +457,8 @@
 .sidebar .nav-links .admin-booking-children{padding:0 0 5px 15px;margin:0 0 0 27px;list-style:none;border-left:1px solid #cce1db}
 .sidebar .nav-links .admin-booking-children li a{margin:0!important;padding:6px 4px;font-size:12px;display:flex;align-items:center}.sidebar .nav-links .admin-booking-children li i{min-width:26px;font-size:16px}
 .sidebar .nav-links .admin-booking-children a[aria-current="page"]{color:#007367;background:#eaf6f1;border-radius:6px}.sidebar .nav-links .admin-booking-children .link_name{font-size:12px}.sidebar.close .admin-booking-children{margin-left:0;border:0;padding-left:0}
+.sidebar .nav-links .admin-booking-children{margin-left:20px;padding-left:8px}.sidebar .nav-links .admin-booking-children li i{min-width:22px!important}.sidebar .nav-links .admin-booking-children a[href*="classroom_requests"] .link_name{white-space:nowrap;flex:0 0 auto;font-size:11px}
+.sidebar .nav-links a[href*="classroom_maintenance"]{white-space:nowrap}.sidebar .nav-links a[href*="classroom_maintenance"] i{min-width:22px!important}.sidebar .nav-links a[href*="classroom_maintenance"] .link_name{white-space:nowrap;font-size:12px}
 </style>
       <!-- main content -->
       <section class="home-section">
@@ -511,7 +512,7 @@
                         </div>
 
                         {% get_group_data request.user.id as user_roles %}
-                        {% if user_roles|length > 1 %}
+                        {% if user_roles|length >= 1 %}
                         <div class="role-section">
                             {% for i in user_roles %}
                                 <a href="{% if not i.is_active %}{% url 'switch_role' i.enc_group_id %}?next={{ request.get_full_path|urlencode }}{% else %}#{% endif %}"

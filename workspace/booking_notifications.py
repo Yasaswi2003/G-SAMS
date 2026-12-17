@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from usermanagement.models import UserGroups
 from .models import ClassroomBookingHistory, ClassroomBookingNotification, ClassroomEmailDelivery
+from .booking_workflow import CAMPUS_ALIASES, campus_key
 
 
 def notify_event(entry):
@@ -27,11 +28,17 @@ def notify_event(entry):
     for name in roles:
         assignments=UserGroups.objects.filter(group__name=name,is_block=False,is_active=True,user__is_active=True)
         if name=='HOD':
-            assignments=assignments.filter(user__campus__iexact=booking.requester_campus,user__dept_code__iexact=booking.requester_department)
-            if not booking.requester_campus or not booking.requester_department:continue
+            campus_values = [booking.campus_code]
+            canonical = campus_key(booking.campus_code)
+            campus_values.extend(alias for alias, key in CAMPUS_ALIASES.items() if key == canonical)
+            assignments=assignments.filter(user__campus__in=campus_values,user__dept_code__iexact=booking.requester_department)
+            if not booking.campus_code or not booking.requester_department:continue
         elif name=='HOI':
-            assignments=assignments.filter(user__campus__iexact=booking.requester_campus)
-            if not booking.requester_campus:continue
+            campus_values = [booking.campus_code]
+            canonical = campus_key(booking.campus_code)
+            campus_values.extend(alias for alias, key in CAMPUS_ALIASES.items() if key == canonical)
+            assignments=assignments.filter(user__campus__in=campus_values)
+            if not booking.campus_code:continue
         recipients.update(assignments.values_list('user_id',flat=True))
     recipients.discard(entry.performed_by_id)
     ClassroomBookingNotification.objects.bulk_create([ClassroomBookingNotification(recipient_id=user_id,history=entry) for user_id in recipients])

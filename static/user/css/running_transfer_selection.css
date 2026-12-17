@@ -59,6 +59,8 @@
 
 [data-rt-timetable] [hidden] { display: none !important; }
 .rt-range-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.rt-range-controls input.rt-range-invalid { border-color: #b91c1c; box-shadow: 0 0 0 1px #b91c1c; }
+.rt-range-controls [data-rt-range-status]:not(:empty) { color: #b91c1c; font-weight: 600; }
 .rt-range-controls [role="status"]:empty { display: none; }
 
 [data-rt-active] [data-rt-toolbar] input[type="checkbox"],

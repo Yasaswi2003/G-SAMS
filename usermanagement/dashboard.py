@@ -21,7 +21,9 @@ from django.db.models import Count
 @login_required
 def dashboard(request):
     from workspace.booking_workflow import role
-    if role(request.user) in ('TEACHER', 'HOD', 'HOI'):
+    if role(request.user) in ('TEACHER', 'DOI'):
+        return redirect('class_utilization')
+    if role(request.user) in ('HOD', 'HOI'):
         return redirect('classroom_requests')
     template = ''
     context = {}

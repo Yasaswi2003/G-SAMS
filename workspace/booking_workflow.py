@@ -13,7 +13,7 @@ from usermanagement.models import UserGroups
 from .models import ClassroomBooking as Booking, ClassroomBookingHistory as History, ClassroomBookingLock
 
 DIRECT_BOOKING_SOURCES = {"ADMIN": "admin_direct", "HOI": "hoi_direct", "HOD": "hod_direct", "DOI": "doi_direct"}
-CLASSROOM_OPERATOR_ROLES = frozenset(('ADMIN', 'DOI'))
+CLASSROOM_OPERATOR_ROLES = frozenset(('ADMIN', 'CAMPUS_ADMIN', 'DOI'))
 CAMPUS_ALIASES = {'VIZAG': 'VSP', 'VISAKHAPATNAM': 'VSP', 'HYDERABAD': 'HYD',
                   'BENGALURU': 'BLR', 'BANGALORE': 'BLR'}
 
@@ -24,11 +24,11 @@ def campus_key(value):
 
 
 def can_book_directly(user, active_role):
-    return active_role == "DOI"
+    return active_role in ('ADMIN', 'CAMPUS_ADMIN', 'DOI')
 
 
 def can_request_booking(user, active_role):
-    return active_role in ('ADMIN', 'DOI', 'HOD')
+    return active_role in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD')
 
 
 class BookingConflict(ValueError):
@@ -57,21 +57,43 @@ def role(user):
     if not user.is_authenticated or not user.is_active:
         return ''
     names = set(UserGroups.objects.filter(user=user, is_active=True, is_block=False).values_list('group__name', flat=True))
-    # Exactly one active role is expected; fail closed on ambiguous assignments.
-    selected = next(iter(names)) if len(names) == 1 else ''
+    # Legacy ADMIN + HOD assignments represent the Campus Admin's dual role.
+    if 'ADMIN' in names and 'HOD' in names:
+        selected = 'CAMPUS_ADMIN'
+    else:
+        selected = next(iter(names)) if len(names) == 1 else ''
     return 'TEACHER' if selected == 'STAFF' else selected
 
 
 def visible(user, active_role=None):
     r = active_role or role(user)
     qs = Booking.objects.filter(is_active=True).select_related('booked_by', 'reviewed_by', 'confirmed_by', 'admin_decided_by').prefetch_related('history__performed_by','change_requests__reviewed_by')
-    if r in ('ADMIN', 'DOI', 'HOI'):
-        return qs
+    if r in ('ADMIN', 'CAMPUS_ADMIN') and user.campus:
+        return qs.filter(campus_code__iexact=user.campus.strip())
+    if r == 'DOI':
+        if user.campus:
+            campus = campus_key(user.campus)
+            campus_codes = [campus, *[alias for alias, key in CAMPUS_ALIASES.items() if key == campus]]
+            campus_scope = Q()
+            for campus_code in campus_codes:
+                campus_scope |= Q(campus_code__iexact=campus_code)
+            # A DOI reviews HOD requests for the assigned campus across departments.
+            return qs.filter(campus_scope)
+        return qs.none()
+    if r == 'HOI' and user.campus:
+        return qs.filter(campus_code__iexact=user.campus.strip())
     if r == 'HOD' and user.campus:
-        campus = user.campus.strip()
-        scope = Q(booking_source__in=DIRECT_BOOKING_SOURCES.values(), campus_code__iexact=campus) | Q(booked_by=user)
+        campus = campus_key(user.campus)
+        campus_codes = [campus, *[alias for alias, key in CAMPUS_ALIASES.items() if key == campus]]
+        scope = Q(booked_by=user, campus_code__in=campus_codes)
+        # Direct bookings are campus-wide for HOD review; faculty requests are
+        # scoped to the room's campus and the HOD's department.
         if user.dept_code:
-            scope |= Q(requester_department__iexact=user.dept_code.strip(), requester_campus__iexact=campus)
+            scope |= Q(requester_department__iexact=user.dept_code.strip(), campus_code__in=campus_codes)
+            # Older rows used the requester's profile campus instead of the
+            # classroom campus. Keep those visible during the migration period.
+            requester_campuses = [campus, *[alias for alias, key in CAMPUS_ALIASES.items() if key == campus]]
+            scope |= Q(requester_department__iexact=user.dept_code.strip(), requester_campus__in=requester_campuses)
         return qs.filter(scope)
     return qs.none()
 
@@ -211,7 +233,13 @@ def book_classroom(request):
         with transaction.atomic():
             lock_bookings()
             direct = can_book_directly(request.user, r)
-            values = slot(request.POST, reserve_pending=False)
+            values = slot(request.POST, reserve_pending=True, allowed_campus=None if r == 'DOI' else request.user.campus)
+            if r == 'DOI' and faculty and faculty.get('department_code') and faculty['department_code'].strip().casefold() != (request.user.dept_code or '').strip().casefold():
+                raise PermissionDenied('Select a faculty member in your department.')
+            if faculty and faculty.get('department_code'):
+                department = faculty['department_code']
+            else:
+                department = request.user.dept_code or ''
             booking = Booking(booked_by=request.user, purpose=purpose,
                 title=request.POST.get('subject_name', '').strip()[:150] or purpose[:150],
                 subject_code=request.POST.get('subject_code', '').strip()[:50],
@@ -220,15 +248,19 @@ def book_classroom(request):
                 teacher_name=faculty.get('name') or request.user.get_full_name() or request.user.username,
                 teacher_id=faculty.get('id') or request.user.emp_id or request.user.username,
                 teacher_email=faculty.get('email') if faculty else request.user.email,
-                requester_department=(faculty.get('department_code') if faculty else request.user.dept_code) or '',
-                requester_campus=(request.user.campus or '').strip() or values[0]['campus'],
+                requester_department=department,
+                requester_campus=values[0]['campus'],
                 status='confirmed' if direct else 'pending',
-                booking_source=DIRECT_BOOKING_SOURCES[r] if direct else 'hod_request')
+                booking_source=(DIRECT_BOOKING_SOURCES.get(r, 'admin_direct') if direct else
+                                'hod_request'))
             apply_slot(booking, values)
             if direct:
                 booking.confirmed_by, booking.confirmed_at = request.user, timezone.now()
             booking.save()
-            audit(booking, request.user, r, 'Confirmed' if direct else 'Submitted', comments=purpose)
+            event = 'Confirmed' if direct else 'Submitted'
+            audit(booking, request.user, r, event, comments=purpose)
+            from .classroom_email import queue_booking_email
+            queue_booking_email(booking, event)
     except PermissionDenied as exc:
         return JsonResponse({'error': str(exc)}, status=403)
     except BookingConflict as exc:
@@ -250,7 +282,7 @@ def availability(request):
     if not can_request_booking(request.user, r):
         return JsonResponse({'error': 'Permission denied.'}, status=403)
     try:
-        room, day, start, end, _ = slot(request.GET, reserve_pending=False)
+        room, day, start, end, _ = slot(request.GET, reserve_pending=False, allowed_campus=None if r == 'DOI' else request.user.campus)
         return JsonResponse({'available': True, 'capacity': room['capacity'], 'message': 'Available. Availability is checked again on submission and confirmation.'})
     except PermissionDenied as exc:
         return JsonResponse({'error': str(exc)}, status=403)
@@ -287,12 +319,18 @@ def reset_reviews(booking):
 @require_POST
 def review_classroom_booking(request):
     active_role = role(request.user)
-    if active_role not in ('ADMIN', 'DOI', 'HOD'):
+    if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD'):
         return JsonResponse({'error': 'Your role cannot review classroom requests.'}, status=403)
     action = request.POST.get('action', '')
     allowed = {'approve', 'reject', 'request_changes'}
-    if active_role in ('ADMIN', 'DOI'):
+    if active_role in ('ADMIN', 'CAMPUS_ADMIN'):
         allowed.update({'confirm', 'withdraw'})
+    elif active_role == 'DOI':
+        # The request list's confirmation control also submits "confirm".
+        # DOI may confirm only HOD requests, never DOI/Admin requests.
+        allowed.update({'confirm', 'withdraw'})
+    elif active_role == 'HOD':
+        allowed.add('withdraw')
     if action not in allowed:
         return JsonResponse({'error': 'This action is not permitted.'}, status=403)
     comment = request.POST.get('comment', '').strip()
@@ -307,11 +345,25 @@ def review_classroom_booking(request):
             booking = visible(request.user, active_role).filter(pk=booking_id).first()
             if booking is None:
                 return JsonResponse({'error': 'Booking not found within your access.'}, status=404)
+            if active_role == 'DOI' and action == 'confirm' and booking.booking_source != 'hod_request':
+                return JsonResponse({'error': 'DOI can confirm HOD classroom requests only.'}, status=403)
             revision = request.POST.get('expected_revision')
             if revision and revision != booking.modified_at.isoformat():
                 return JsonResponse({'error': 'This request changed. Refresh the list and try again.'}, status=409)
-            if active_role == 'HOD' and booking.booked_by_id == request.user.pk:
+            if booking.booked_by_id == request.user.pk and action not in ('withdraw',):
                 return JsonResponse({'error': 'You cannot review your own request.'}, status=403)
+            if booking.booking_source in ('doi_request', 'admin_request') and active_role not in ('ADMIN', 'CAMPUS_ADMIN') and action != 'withdraw':
+                return JsonResponse({'error': 'This booking requires review by an Admin or Campus Admin.'}, status=403)
+            if booking.booking_source == 'admin_request' and active_role not in ('ADMIN', 'CAMPUS_ADMIN'):
+                return JsonResponse({'error': 'Only an Admin or Campus Admin can manage this booking request.'}, status=403)
+            if booking.booking_source == 'doi_request' and active_role in ('ADMIN', 'CAMPUS_ADMIN') and booking.booked_by_id == request.user.pk:
+                return JsonResponse({'error': 'Another Admin or Campus Admin must review this DOI booking.'}, status=403)
+            if booking.booking_source == 'admin_request' and active_role in ('ADMIN', 'CAMPUS_ADMIN') and booking.booked_by_id == request.user.pk:
+                return JsonResponse({'error': 'Another Admin or Campus Admin must review this booking.'}, status=403)
+            if active_role == 'DOI' and booking.booking_source == 'doi_request' and action in ('approve', 'confirm', 'reject', 'request_changes'):
+                return JsonResponse({'error': 'DOI bookings require Admin or Campus Admin review.'}, status=403)
+            if active_role == 'DOI' and booking.booking_source == 'doi_request' and action == 'withdraw' and booking.booked_by_id != request.user.pk:
+                return JsonResponse({'error': 'You can only withdraw your own request.'}, status=403)
             now = timezone.now()
             previous = booking.status
             if action in ('approve', 'confirm'):
@@ -339,19 +391,14 @@ def review_classroom_booking(request):
                 booking.withdrawn_by = request.user
                 booking.withdrawn_at = now
                 event = 'Withdrawn'
-            if active_role == 'HOD' or active_role == 'DOI' and booking.booking_source == 'hod_request':
+            if booking.booking_source == 'hod_request' and (active_role == 'HOD' or active_role == 'DOI'):
                 booking.reviewed_by, booking.reviewed_at, booking.review_comment = request.user, now, comment
             else:
                 booking.admin_decided_by, booking.admin_decided_at, booking.admin_comment = request.user, now, comment
             booking.save()
             history = audit(booking, request.user, active_role, event, previous, comment)
-            from .classroom_email import queue_email
-
-            queue_email(f'booking:{history.pk}', 'booking', booking.booked_by.email,
-                        'Classroom Booking Decision - Class Utilization',
-                        f'Request #{booking.pk}: {booking.management_status_label}\n'
-                        f'{booking.building_name} / {booking.room_code} on {booking.booking_date} '
-                        f'from {booking.from_time} to {booking.to_time}.\n{comment}')
+            from .classroom_email import queue_booking_email
+            queue_booking_email(booking, event, history.pk, comment)
     except BookingConflict as error:
         return error.response()
     except (ValueError,TypeError) as error:
@@ -366,7 +413,7 @@ def review_classroom_booking(request):
 def classroom_requests(request):
     from .class_utilization import _campus_filter_options, _load_room_catalog
     r = role(request.user)
-    if r not in ('ADMIN', 'DOI', 'HOD', 'HOI'):
+    if r not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD', 'HOI'):
         raise PermissionDenied
     revision_token = None
     qs = visible(request.user, r).order_by('-created_at')
@@ -387,7 +434,7 @@ def classroom_requests(request):
     from django.db.models import Count
     counts = dict(qs.order_by().values('status').annotate(total=Count('pk')).values_list('status', 'total'))
     groups = [('all', 'All Requests', tuple(value for value, label in Booking.STATUS_CHOICES)),
-              ('pending', 'Pending DOI Approval', ('pending',)),
+              ('pending', 'Pending Approval', ('pending',)),
               ('changes_requested', 'Changes Requested', ('changes_requested',)),
               ('approved', 'Approved', ('hod_approved', 'confirmed')),
               ('rejected', 'Rejected', ('hod_rejected', 'admin_rejected')),
@@ -414,11 +461,12 @@ def classroom_requests(request):
     rooms, catalog_rooms, error = [], [], ''
     try:
         catalog_rooms = _load_room_catalog()[0]
-        if r in ('TEACHER', 'ADMIN'):
-            rooms = catalog_rooms
+        if r in ('TEACHER', 'ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD'):
+            rooms = (catalog_rooms if r == 'DOI' else
+                     [room for room in catalog_rooms if campus_key(room.get('campus')) == campus_key(request.user.campus)])
     except DatabaseError:
         error = 'Room master is unavailable. Some campus options may be missing.'
-    campuses = _campus_filter_options(catalog_rooms, campus_codes, request.GET.get('campus', ''))
+    campuses = _campus_filter_options(catalog_rooms, campus_codes, request.user.campus or '')
     assigned_hods = {}
     assignments = UserGroups.objects.filter(group__name='HOD', is_block=False,
                                            is_active=True, user__is_active=True).select_related('user')
@@ -439,11 +487,11 @@ def booking_updates(request):
     """Scoped DB version for lightweight polling; never includes unrelated request data."""
     from django.db.models import Max, Count
     summary = visible(request.user).aggregate(count=Count('id'), modified=Max('modified_at'), history=Max('history__id'))
-    held = Booking.objects.filter(campus_code__iexact=request.user.campus or '', status__in=['pending','hod_approved','confirmed'], is_active=True).aggregate(modified=Max('modified_at'), count=Count('id'))
+    held = visible(request.user).filter(status__in=['pending','hod_approved','confirmed']).aggregate(modified=Max('modified_at'), count=Count('id'))
     from .models import ClassroomMaintenance, ClassroomTransfer
-    maintenance = ClassroomMaintenance.objects.aggregate(modified=Max('updated_at'), count=Count('id'))
+    maintenance = ClassroomMaintenance.objects.filter(campus__iexact=request.user.campus or '').aggregate(modified=Max('updated_at'), count=Count('id'))
     transfers = ClassroomTransfer.objects.all()
-    if role(request.user) != 'ADMIN':
+    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN'):
         campus = (request.user.campus or '__unassigned__').strip() + '|'
         transfers = transfers.filter(Q(original_room_key__istartswith=campus) | Q(destination_room_key__istartswith=campus))
     transfer_version = transfers.aggregate(latest=Max('pk'), withdrawn=Max('withdrawn_at'), count=Count('id'))

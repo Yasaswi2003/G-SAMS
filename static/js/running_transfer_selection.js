@@ -38,6 +38,7 @@
     let rangeRows = [];
     let rangeReady = false;
     let rangeRequest;
+    let rangeInputTimer;
     const loading = dialog.querySelector('[data-rt-loading]');
     const submit = form.querySelector('button[type="submit"]');
     const submitLoader = submit.querySelector('[data-rt-submit-loader]');
@@ -204,10 +205,31 @@
         const today = new Intl.DateTimeFormat('sv-SE', {
             timeZone: rangeControls.dataset.timezone, year: 'numeric', month: '2-digit', day: '2-digit',
         }).format(new Date());
+        const [year, month, day] = today.split('-').map(Number);
+        const maxDate = new Date(Date.UTC(year, month - 1, day + 366)).toISOString().slice(0, 10);
         rangeFrom.min = today;
+        rangeFrom.max = maxDate;
         rangeTo.min = range.from > today ? range.from : today;
-        if ([range.from, range.to].some(value => value && value < today)) {
-            rangeStatus.textContent = 'Past dates cannot be selected for a classroom transfer. Please choose today or a future date.';
+        rangeTo.max = maxDate;
+        const dateErrors = ['', ''];
+        const dates = [range.from, range.to];
+        if (dates.some(value => value && value < today)) {
+            dates.forEach((value, index) => { if (value && value < today) dateErrors[index] = 'Past dates can\'t be accepted. Choose today or a future date.'; });
+        } else if (dates.some(value => value && value > maxDate)) {
+            dates.forEach((value, index) => { if (value && value > maxDate) dateErrors[index] = 'This date can\'t be accepted. Choose a date within the next year.'; });
+        } else if (range.from && range.to && range.to < range.from) {
+            dateErrors[1] = 'The end date can\'t be earlier than the start date.';
+        } else if (range.from && range.to && (Date.parse(`${range.to}T00:00:00Z`) - Date.parse(`${range.from}T00:00:00Z`)) / 86400000 > 92) {
+            dateErrors[1] = 'The date range can\'t exceed 93 days.';
+        }
+        [rangeFrom, rangeTo].forEach((input, index) => {
+            input.setCustomValidity(dateErrors[index]);
+            input.classList.toggle('rt-range-invalid', Boolean(dateErrors[index]));
+            input.setAttribute('aria-invalid', String(Boolean(dateErrors[index])));
+        });
+        const dateError = dateErrors.find(Boolean);
+        if (dateError) {
+            rangeStatus.textContent = dateError;
             return;
         }
         if (!range.from || !range.to) {
@@ -867,9 +889,11 @@
     }
 
     function roomsForPeriod(result, period) {
-        const count = headcount(period);
         return (result.period_rooms?.[period.key] || [])
-            .filter(room => count === null || room.capacity === null || room.capacity >= count);
+            .filter(room => {
+                const count = headcount(period);
+                return count === null || room.capacity === null || room.capacity >= count;
+            });
     }
 
     function fitsSelectedScope(room) {
@@ -1323,11 +1347,14 @@
         }
     });
     for (const input of [rangeFrom, rangeTo].filter(Boolean)) {
-        input.addEventListener('change', () => {
+        const updateRange = () => {
             state.range.from = rangeFrom.value;
             state.range.to = rangeTo.value;
-            loadRange({reset: true});
-        });
+            clearTimeout(rangeInputTimer);
+            rangeInputTimer = setTimeout(() => loadRange({reset: true}), 120);
+        };
+        input.addEventListener('input', updateRange);
+        input.addEventListener('change', updateRange);
     }
     search?.addEventListener('input', () => {
         state.faculty = search.value;

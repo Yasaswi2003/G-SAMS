@@ -4,7 +4,9 @@
 <link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=management-48">
+<link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-51">
 <link rel="stylesheet" href="{% static 'user/css/room_transfer_details.css' %}?v=22">
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-74">
 <link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -15,13 +17,9 @@
     </header>
     <section class="cm-manage-card" aria-label="Completed room transfers">
         <form class="cm-filters" method="get">
-            <label>Search<input type="search" name="q" value="{{ filters.q }}"></label>
+            <label>Search<input type="search" name="q" value="{{ filters.q }}" placeholder="Room, subject, faculty, or done by"></label>
             <label>From date<input type="date" name="start" value="{{ filters.start }}"></label>
             <label>Through date<input type="date" name="end" value="{{ filters.end }}"></label>
-            <label>From room<input name="from_room" value="{{ filters.from_room }}"></label>
-            <label>To room<input name="to_room" value="{{ filters.to_room }}"></label>
-            <label>Subject<input name="subject" value="{{ filters.subject }}"></label>
-            <label>Done by<input name="person" value="{{ filters.person }}"></label>
             <label>Role<select name="role"><option value="">All roles</option>
                 <option value="ADMIN"{% if filters.role == 'ADMIN' %} selected{% endif %}>Admin</option>
                 <option value="DOI"{% if filters.role == 'DOI' %} selected{% endif %}>DOI</option>
@@ -80,7 +78,7 @@
                             {% if transfer.split_route %}<small>{{ period.original }} → {{ period.destination }}</small>{% endif %}
                         </div>
                         <div class="cu-history-actions">
-                            <a data-transfer-view href="{{ period.view }}">View</a>
+                            <a data-transfer-view data-transfer-room="{{ period.view_room }}" href="{{ period.view }}">View</a>
                             {% if period.withdraw_url %}<button type="button" data-withdraw-transfer="{{ period.withdraw_url }}">Withdraw</button>
                             {% elif period.withdrawn %}<small title="Restored to original room{% if period.withdrawn_by %} · Withdrawn by {{ period.withdrawn_by }}{% endif %}{% if period.withdrawn_at %} · {{ period.withdrawn_at|date:'d M Y, H:i' }}{% endif %}">Withdrawn</small>
                             {% elif period.session_expired %}<small class="cu-session-expired">Session expired</small>{% endif %}
@@ -104,5 +102,12 @@
         </nav>
     </section>
 </main>
-<script defer src="{% static 'js/room_transfer_history.js' %}?v=11"></script>
+<dialog class="cu-timetable-modal" id="cuTransferHistoryTimetable" aria-label="Weekly Timetable">
+    <div class="cu-drawer-head">
+        <div><h2 data-drawer-room>Destination Timetable</h2><p>Weekly room timetable</p></div>
+        <button type="button" class="cu-timetable-close" aria-label="Close timetable"><i class="bx bx-x" aria-hidden="true"></i></button>
+    </div>
+    <iframe title="Weekly Timetable"></iframe>
+</dialog>
+<script defer src="{% static 'js/room_transfer_history.js' %}?v=14"></script>
 {% endblock %}

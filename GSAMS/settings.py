@@ -179,21 +179,23 @@ USE_L10N = True
 
 USE_TZ = False
 
+# Gmail SMTP. Configure GSAMS_EMAIL_HOST_USER and GSAMS_EMAIL_HOST_PASSWORD
+# in the process environment; the password should be a Google App Password.
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_USE_SSL = True
-EMAIL_USE_TLS = False
 EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_HOST_USER = (
-    os.environ.get('GSAMS_EMAIL_HOST_USER')
-    or LOCAL_SETTINGS.get('EMAIL_HOST_USER')
-    or ''
-)
-EMAIL_HOST_PASSWORD = os.environ.get('GSAMS_EMAIL_HOST_PASSWORD', LOCAL_SETTINGS.get('EMAIL_HOST_PASSWORD', ''))
-EMAIL_PORT = 465
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_USE_SSL = False
+EMAIL_HOST_USER = os.environ.get('GSAMS_EMAIL_HOST_USER', 'yasaswichalagalla@gmail.com')
+EMAIL_HOST_PASSWORD = os.environ.get('GSAMS_EMAIL_HOST_PASSWORD') or LOCAL_SETTINGS.get('EMAIL_HOST_PASSWORD', '')
 DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
-ADMIN_EMAIL = os.environ.get('GSAMS_ADMIN_EMAIL', EMAIL_HOST_USER)
-ADMINS = [('Portal Admin', ADMIN_EMAIL)] if ADMIN_EMAIL else []
-CLASSROOM_TEST_EMAIL = LOCAL_SETTINGS.get('CLASSROOM_TEST_EMAIL', '') if DEBUG else ''
+CLASSROOM_HOD_EMAIL = os.environ.get('GSAMS_CLASSROOM_HOD_EMAIL', 'ychalaga@gitam.edu')
+CLASSROOM_HOI_EMAIL = os.environ.get('GSAMS_CLASSROOM_HOI_EMAIL', 'chalagallay@gmail.com')
+CLASSROOM_PUBLIC_BASE_URL = os.environ.get(
+    'GSAMS_PUBLIC_BASE_URL',
+    'http://127.0.0.1:8000' if DEBUG else 'https://spaceutilization.gitam.edu',
+)
+
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'

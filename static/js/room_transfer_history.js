@@ -57,6 +57,7 @@
         if (document.readyState === 'complete') restore();
         else window.addEventListener('load', restore, {once: true});
     }
+    const transferTimetable = document.getElementById('cuTransferHistoryTimetable');
     for (const link of document.querySelectorAll('[data-transfer-view]')) {
         link.addEventListener('click', () => {
             const url = new URL(link.href);
@@ -69,7 +70,24 @@
             url.searchParams.set('history_query', historyQuery.toString());
             link.href = url.href;
         });
+        link.addEventListener('click', event => {
+            if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey
+                || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            const timetable = document.getElementById('cuTransferHistoryTimetable');
+            const frame = timetable?.querySelector('iframe');
+            if (!timetable || !frame) return;
+            const room = link.dataset.transferRoom || new URL(link.href).searchParams.get('room');
+            timetable.querySelector('[data-drawer-room]').textContent = room ? `Room ${room.split('|').at(-1)}` : 'Destination Timetable';
+            frame.src = link.href + '#transfer-focus';
+            timetable.showModal();
+        });
     }
+    transferTimetable?.querySelector('iframe')?.addEventListener('load', event => {
+        event.currentTarget.contentDocument?.querySelector('.cu-popup-page')?.classList.add('cu-embedded-timetable');
+    });
+    transferTimetable?.querySelector('.cu-timetable-close')?.addEventListener('click', () => transferTimetable.close());
+    transferTimetable?.addEventListener('close', () => transferTimetable.querySelector('iframe')?.removeAttribute('src'));
     for (const button of document.querySelectorAll('[data-transfer-details]')) {
         button.addEventListener('click', async () => {
             detailsRequest?.abort();

@@ -1,10 +1,11 @@
 from . import booking_workflow, booking_analytics, booking_notifications, booking_revisions, classroom_maintenance
 from django.urls import path,include
 from . import views,admin,class_utilization
-from . import classroom_transfer, classroom_transfer_requests, room_transfer_history, room_utilization, running_transfer
+from . import classroom_email_reports, classroom_transfer, classroom_transfer_requests, room_transfer_history, room_utilization, running_transfer
 from django.conf import settings
 
 urlpatterns = [
+    path('classroom_email_report/<str:token>', classroom_email_reports.download, name='classroom_email_report'),
     path('classroom_transfer/running', running_transfer.running_transfer, name='running_classroom_transfer'),
     path('classroom_transfer/history', room_transfer_history.history, name='room_transfer_history'),
     path('classroom_transfer/details/<str:kind>/<int:pk>', room_transfer_history.transfer_details, name='room_transfer_details'),

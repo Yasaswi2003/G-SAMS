@@ -11,9 +11,9 @@
     <button type="button" data-rt-range-toggle aria-expanded="false" aria-controls="rt-range-controls">Custom Date Range</button>
     {% get_current_timezone as transfer_timezone %}
     <div id="rt-range-controls" class="rt-range-controls" data-timezone="{{ transfer_timezone }}" hidden>
-        <label>From <input type="date" data-rt-range-from min="{{ today_iso }}" required></label>
-        <label>To <input type="date" data-rt-range-to min="{{ today_iso }}" required></label>
-        <span data-rt-range-status role="status"></span>
+        <label>From <input type="date" data-rt-range-from min="{{ today_iso }}" max="{{ transfer_max_date }}" aria-describedby="rt-range-status" required></label>
+        <label>To <input type="date" data-rt-range-to min="{{ today_iso }}" max="{{ transfer_max_date }}" aria-describedby="rt-range-status" required></label>
+        <span id="rt-range-status" data-rt-range-status role="status" aria-live="polite"></span>
     </div>
     {% else %}
     <p>Open a classroom to select its booked periods.</p>

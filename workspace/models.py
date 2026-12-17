@@ -1,3 +1,4 @@
+import uuid
 from django.conf import settings
 from django.db import models
 from usermanagement.models import *
@@ -465,6 +466,11 @@ class ClassroomBooking(models.Model):
 
     @property
     def management_status_label(self):
+        if self.booking_source in ('doi_direct', 'admin_direct') and self.status == 'confirmed':
+            return 'Confirmed'
+        if self.booking_source in ('doi_request', 'admin_request'):
+            return {'pending': 'Pending Campus Admin Approval', 'confirmed': 'Approved',
+                    'admin_rejected': 'Rejected'}.get(self.status, self.get_status_display())
         if self.booking_source == 'hod_request':
             return {'pending': 'Pending DOI Approval', 'confirmed': 'Approved',
                     'hod_rejected': 'Rejected'}.get(self.status, self.get_status_display())
@@ -712,6 +718,8 @@ class ClassroomBookingHistory(models.Model):
 
     @property
     def previous_status_label(self):
+        if self.booking.booking_source in ('doi_request', 'admin_request') and self.previous_status == 'pending':
+            return 'Pending Campus Admin Approval'
         if self.booking.booking_source == 'hod_request' and self.previous_status == 'pending':
             return 'Pending DOI Approval'
         return {'confirmed':'Confirmed', 'pending':'Pending Approval'}.get(self.previous_status,
@@ -719,6 +727,9 @@ class ClassroomBookingHistory(models.Model):
 
     @property
     def new_status_label(self):
+        if self.booking.booking_source in ('doi_request', 'admin_request'):
+            return {'pending': 'Pending Campus Admin Approval', 'confirmed': 'Approved',
+                    'admin_rejected': 'Rejected'}.get(self.new_status, self.new_status)
         if self.booking.booking_source == 'hod_request':
             return {'pending': 'Pending DOI Approval', 'confirmed': 'Approved',
                     'hod_rejected': 'Rejected'}.get(self.new_status, self.new_status)
@@ -851,6 +862,7 @@ class ClassroomEmailDelivery(models.Model):
     subject = models.CharField(max_length=200)
     body = models.TextField()
     status = models.CharField(max_length=12, default='pending')
+    last_error = models.CharField(max_length=500, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     attempted_at = models.DateTimeField(null=True, blank=True)
 
@@ -858,3 +870,10 @@ class ClassroomEmailDelivery(models.Model):
         constraints = [
             models.UniqueConstraint(fields=('event', 'recipient'), name='unique_classroom_email_recipient'),
         ]
+
+
+class ClassroomEmailReport(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    notification_type = models.CharField(max_length=30)
+    payload = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)

@@ -136,6 +136,9 @@ def plan_transfer(data, user, catalog, *, details=False, require_reason=False, t
             token, user, catalog, saved=True, trusted=token in trusted_tokens,
         )
         identity = (cu._normalise(faculty['id']), row['subject_name'], row['subject_code'], cu.get_current_semester(day))
+        active_role = role(user)
+        if active_role == 'DOI' and user.dept_code and str(row.get('dept_code') or '').strip().casefold() != user.dept_code.strip().casefold():
+            raise ValueError('This class is outside your authorized department.')
         choices.setdefault(identity, {})[row['occurrence_key']] = (row, day, start, end)
     if len(choices) != 1:
         raise ValueError('Select timetable slots for a single faculty member, subject and academic term.')

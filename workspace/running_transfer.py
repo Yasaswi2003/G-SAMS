@@ -158,8 +158,8 @@ def transfer_plan(params, catalog, source, schedule, now):
     end = parse_period(params.get('end_date'), date.fromisoformat) if scope == 'range' else start
     monday = today - timedelta(days=today.weekday())
     this_week = scope == 'range' and start == monday and (end - start).days == 6
-    if (start < today and not this_week) or end < start or (end - start).days > 92:
-        raise ValueError('Choose this week or a range starting today or later, up to 93 days.')
+    if (start < today and not this_week) or end < start or (end - start).days > 92 or (end - today).days > 366:
+        raise ValueError('Choose this week or a range starting today or later, up to 93 days and within the next year.')
     window = None
     if scope == 'hours':
         first = parse_period(params.get('start_time'), time.fromisoformat)
@@ -331,13 +331,13 @@ def selection_dates(params, today):
         if not isinstance(values, list) or not values or len(values) > 93:
             raise ValueError('Choose the dates to display.')
         dates = sorted({parse_period(value, date.fromisoformat) for value in values})
-        if dates[0] < today or (dates[-1] - dates[0]).days > 92:
-            raise ValueError('Choose dates starting today or later within 93 days of each other.')
+        if dates[0] < today or (dates[-1] - dates[0]).days > 92 or (dates[-1] - today).days > 366:
+            raise ValueError('Choose dates starting today or later within 93 days of each other and the next year.')
         return dates
     first = parse_period(params.get('start_date'), date.fromisoformat)
     last = parse_period(params.get('end_date'), date.fromisoformat) if flow == 'range' else first
     span = (last - first).days
-    if first < today or span < 0 or span > 92 or (flow == 'range' and span < 7):
+    if first < today or span < 0 or span > 92 or (last - today).days > 366 or (flow == 'range' and span < 7):
         raise ValueError('Choose upcoming dates. More Than a Week covers 8 to 93 days.')
     return [first + timedelta(days=day) for day in range(span + 1)]
 
@@ -1134,8 +1134,6 @@ def selected_transfer(request, params, catalog, campus, now):
                     capacities[item['floor']] = None if current is None or capacity is None else max(current, capacity)
                 return JsonResponse({'floor_capacities': capacities, 'validation_issues': review_issues or {},
                                      'source_capacities': source_capacities})
-            # Include conflict-free rooms below the headcount for capacity comparisons.
-            # The client marks them unavailable to select, and save still validates the capacity.
             room_options = {key: item for choices in per_period.values() for key, item in choices.items()}
             return JsonResponse({
                 'room_options': room_options,
@@ -1319,7 +1317,7 @@ def selected_transfer(request, params, catalog, campus, now):
 def running_transfer(request):
     try:
         user_role = role(request.user)
-        campus = campus_code(request.user.campus) if user_role == 'DOI' else None
+        campus = campus_code(request.user.campus) if user_role in ('DOI', 'ADMIN', 'CAMPUS_ADMIN') else None
         if campus == '':
             return JsonResponse({'error': 'Your DOI account needs an assigned campus to transfer classes.'}, status=403)
         if request.GET.get('selection') == '1':

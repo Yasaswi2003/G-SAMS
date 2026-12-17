@@ -1,45 +1,44 @@
 <!doctype html>
 <html lang="en">
-<body style="margin:0;padding:24px 12px;background:#eef5f4;color:#182b2b;font-family:Arial,sans-serif;line-height:1.5">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:760px;margin:auto;background:#fff;border:1px solid #d4e2e0;border-radius:12px">
+<body style="margin:0;padding:24px 12px;background:#eef5f4;color:#182b2b;font-family:Arial,sans-serif;line-height:1.6">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;margin:auto;background:#fff;border:1px solid #d4e2e0;border-radius:12px">
     <tr>
       <td style="padding:24px;background:#006f65;color:#fff;border-radius:12px 12px 0 0">
         <div style="font-size:12px;font-weight:bold;letter-spacing:1.5px">G-SAMS &nbsp;|&nbsp; CLASSROOM OPERATIONS</div>
-        <h1 style="font-size:24px;line-height:1.25;margin:8px 0 0">Classroom transfer {% if withdrawn %}withdrawn{% else %}confirmed{% endif %}</h1>
+        <h1 style="font-size:23px;line-height:1.3;margin:8px 0 0">
+          {% if kind == 'maintenance' %}Classroom maintenance notice{% elif withdrawn %}Classroom transfer withdrawal notice{% else %}Classroom transfer notice{% endif %}
+        </h1>
       </td>
     </tr>
     <tr>
       <td style="padding:24px">
-        <p style="margin:0 0 4px;color:#405958">Transfer action by</p>
-        <p style="margin:0 0 16px"><strong>{{ actor_name }}</strong> ({{ actor_id }}, {{ actor_role }}) &nbsp;&middot;&nbsp; {{ timestamp }}</p>
-        {% if reason %}<div style="padding:12px 14px;margin:0 0 18px;background:#f2f8f7;border-radius:6px"><strong>Reason</strong><br>{{ reason }}</div>{% endif %}
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 20px;background:#f2f8f7;border-radius:8px">
+        <p style="margin:0 0 14px">Dear HOD/HOI,</p>
+        {% if kind == 'maintenance' %}
+          <p style="margin:0 0 14px">Please be informed that the DOI has placed the classroom(s) listed below under maintenance. The affected class periods and available classroom information are provided in the detailed report.</p>
+        {% elif withdrawn %}
+          <p style="margin:0 0 14px">Please be informed that the DOI has withdrawn the classroom transfer. The restored classroom and affected class periods are listed in the detailed report.</p>
+        {% else %}
+          <p style="margin:0 0 14px">Please be informed that the DOI has transferred the class(es) to another classroom. The original and destination classroom details are provided in the detailed report.</p>
+        {% endif %}
+
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0;background:#f2f8f7;border-radius:8px">
           <tr>
             <td style="padding:14px 16px;border-right:1px solid #d4e2e0"><div style="font-size:12px;color:#526967">AFFECTED CLASS PERIODS</div><div style="font-size:22px;font-weight:bold;color:#006f65">{{ periods|length }}</div></td>
-            <td style="padding:14px 16px"><div style="font-size:12px;color:#526967">ACTION</div><div style="font-size:16px;font-weight:bold">{% if withdrawn %}Withdrawn{% else %}Confirmed{% endif %}</div></td>
+            <td style="padding:14px 16px"><div style="font-size:12px;color:#526967">ACTION BY</div><div style="font-weight:bold">{{ actor_name }} ({{ actor_role }})</div><div style="font-size:12px;color:#526967">{{ timestamp }}</div></td>
           </tr>
         </table>
-        <h2 style="font-size:18px;margin:0 0 4px">Classroom details</h2>
-        <p style="font-size:13px;color:#526967;margin:0 0 12px">All {{ periods|length }} affected class periods are listed below.</p>
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:1px solid #d4e2e0">
-          <thead>
-            <tr style="background:#e9f3f2;text-align:left">
-              <th style="padding:10px 12px;font-size:12px;border-bottom:1px solid #d4e2e0">CLASS / FACULTY</th>
-              <th style="padding:10px 12px;font-size:12px;border-bottom:1px solid #d4e2e0">ORIGINAL SLOT</th>
-              <th style="padding:10px 12px;font-size:12px;border-bottom:1px solid #d4e2e0">{% if withdrawn %}WITHDRAWN DESTINATION{% else %}NEW CLASSROOM / SLOT{% endif %}</th>
-            </tr>
-          </thead>
-          <tbody>
-          {% for period in periods %}
-            <tr>
-              <td style="padding:11px 12px;vertical-align:top;border-bottom:1px solid #e3eceb"><strong>{{ period.subject|default:period.subject_code|default:"Class" }}</strong>{% if period.subject and period.subject_code %}<br><span style="font-size:12px;color:#526967">{{ period.subject_code }}</span>{% endif %}{% if period.faculty %}<br><span style="font-size:12px;color:#405958">{{ period.faculty }}{% if period.faculty_id %} ({{ period.faculty_id }}){% endif %}</span>{% endif %}</td>
-              <td style="padding:11px 12px;vertical-align:top;border-bottom:1px solid #e3eceb;font-size:13px"><strong>{{ period.original|default:period.from_room|default:"—" }}</strong><br>{{ period.date }}<br>{{ period.start|slice:':5' }}&ndash;{{ period.end|slice:':5' }}</td>
-              <td style="padding:11px 12px;vertical-align:top;border-bottom:1px solid #e3eceb;font-size:13px">{% if period.destination %}<strong>{{ period.destination }}</strong><br>{{ period.new_date|default:period.date }}<br>{{ period.new_start|default:period.start|slice:':5' }}&ndash;{{ period.new_end|default:period.end|slice:':5' }}{% else %}<span style="color:#526967">&mdash;</span>{% endif %}</td>
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table>
-        <p style="font-size:12px;color:#526967;margin:14px 0 0">This email contains the complete transfer details. No separate report page is required.</p>
+
+        {% if reason %}<p style="margin:0 0 12px"><strong>Reason:</strong> {{ reason }}</p>{% endif %}
+        {% if rooms %}<p style="margin:0 0 12px"><strong>Classroom(s) under maintenance:</strong> {{ rooms|join:", " }}</p>{% endif %}
+        {% if timing %}<p style="margin:0 0 18px;white-space:pre-line">{{ timing }}</p>{% endif %}
+
+        <p style="margin:18px 0">Please use the secure link below to download the Excel report. It contains the campus, original and destination building, floor and room, date range, capacity, faculty, subject, subject code, and class timings.</p>
+        <p style="margin:22px 0;text-align:center">
+          <a href="{{ report_url }}" style="display:inline-block;padding:12px 20px;background:#006f65;color:#fff;text-decoration:none;font-weight:bold;border-radius:6px">Download detailed Excel report</a>
+        </p>
+        <p style="font-size:12px;color:#526967;margin:0 0 18px">This secure report link expires in 30 days. Please treat the report as confidential.</p>
+        <p style="margin:0">Thank you for your understanding and cooperation.</p>
+        <p style="margin:12px 0 0">Regards,<br><strong>G-SAMS Classroom Operations</strong></p>
       </td>
     </tr>
   </table>

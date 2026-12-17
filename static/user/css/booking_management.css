@@ -89,9 +89,10 @@ dialog.bw-row-menu[open] button.bw-menu-danger:hover{background:#fff1f1}
 .bw-history-comment{background:#f2f8f4;border-radius:6px;padding:10px;color:#426455!important}
 .bw-history-entry summary{color:#007c62;font-size:11px;cursor:pointer}
  .classroom-design.bw #bw-view-dialog[open]{position:fixed!important;inset:0!important;top:0!important;left:0!important;right:0!important;bottom:0!important;transform:none!important;margin:auto!important;width:min(840px,calc(100vw - 32px));height:fit-content;max-height:calc(100dvh - 48px);border-radius:14px;box-shadow:0 22px 80px #153c3a40;overflow-y:auto}
+.classroom-design.bw #bw-view-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+#bw-view-dialog .bw-view-header{position:relative;top:auto;flex:0 0 auto}
+#bw-view-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 #bw-view-dialog .bw-view-header {
-    position: sticky;
-    top: 0;
     z-index: 1;
     display: flex;
     align-items: center;

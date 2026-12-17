@@ -73,8 +73,23 @@ def _database_calendar(refresh_bucket):
 
 
 def calendar_data():
-    # Only common public holidays are imported. Refresh promptly for calendar updates.
-    return _database_calendar(int(monotonic() // 2))
+    # Common holidays are kept in the database; annual campus closures come from the circular file.
+    refresh_bucket = int(monotonic() // 2)
+    calendars = _snapshot(str(CALENDAR_PATH), refresh_bucket)
+    database = _database_calendar(refresh_bucket)
+    merged = {}
+    for source in (database, calendars):
+        for year, calendar in source.items():
+            target = merged.setdefault(year, {'source': '', 'holidays': []})
+            target['source'] = calendar.get('source') or target['source']
+            known = {(item['date'], item['name'], item['category'], tuple(item['campuses']))
+                     for item in target['holidays']}
+            for item in calendar.get('holidays', []):
+                identity = (item['date'], item['name'], item['category'], tuple(item['campuses']))
+                if identity not in known:
+                    target['holidays'].append(item)
+                    known.add(identity)
+    return merged
 
 
 def year_available(year):

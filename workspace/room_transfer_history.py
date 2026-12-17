@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.http import Http404, JsonResponse, QueryDict
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -37,9 +38,9 @@ def session(item):
 
 
 def allowed(user, campus):
-    return role(user) in ('ADMIN', 'HOI') or (
+    return role(user) in ('ADMIN', 'CAMPUS_ADMIN') and campus_code(user.campus or '') == campus_code(campus) or (
         role(user) == 'DOI' and bool(user.campus) and campus_code(user.campus) == campus_code(campus)
-    )
+    ) or role(user) in ('HOI', 'HOD') and bool(user.campus) and campus_code(user.campus) == campus_code(campus)
 
 
 def upcoming(item, now):
@@ -76,9 +77,9 @@ def selected_transfer(request, kind, pk):
     else:
         raise Http404
     campuses = {campus_code(key.split('|')[0]) for key in (period['from_room'], period['to_room'])}
-    if role(request.user) not in ('ADMIN', 'DOI', 'HOI', 'HOD'):
+    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI'):
         raise Http404
-    if role(request.user) == 'DOI' and (
+    if role(request.user) in ('DOI', 'HOI', 'HOD', 'CAMPUS_ADMIN', 'ADMIN') and (
         not request.user.campus or campus_code(request.user.campus) not in campuses
     ):
         raise Http404
@@ -223,9 +224,14 @@ def destination_timetable(request, kind, pk):
         query = {'week': week.isoformat()}
         if kind == 'booking':
             query['booking'] = selected['booking_id']
+        if request.GET.get('history_query'):
+            query['history_query'] = request.GET['history_query']
         week_links.append({'date': week, 'url': base_url + '?' + urlencode(query) + '#transfer-focus',
                            'selected': week == chosen_week})
-    request.transfer_destination = {'periods': week_periods, 'weeks': week_links}
+    request.transfer_destination = {
+        'periods': week_periods, 'weeks': week_links,
+        'booking_id': selected.get('booking_id') if kind == 'booking' else '',
+    }
     query = QueryDict(mutable=True)
     query.update({
         'room': selected['to_room'], 'date': chosen_day.isoformat(), 'timetable_popup': '1',
@@ -233,6 +239,10 @@ def destination_timetable(request, kind, pk):
         'include_after_hours': '1' if any(item['destination_start'] < time(8) or item['destination_end'] > time(16)
                                           for item in week_periods) else '0',
     })
+    if request.GET.get('history_query'):
+        query['history_query'] = request.GET['history_query']
+    if kind == 'booking':
+        query['booking'] = selected['booking_id']
     request.GET = query
     return cu.class_utilization(request)
 
@@ -283,13 +293,24 @@ def entry(request, now, periods, copies, group=None):
         start, end = item.get('new_start', item['start']), item.get('new_end', item['end'])
         view_date = item['date'] if item.get('withdrawn') else day.isoformat()
         view_start, view_end = (item['start'], item['end']) if item.get('withdrawn') else (start, end)
-        view = reverse('class_utilization') + '?' + urlencode({
-            'room': room, 'date': view_date, 'timetable_popup': 1, 'transfer_history': 1,
-            'transfer_preview': f"{view_start[:5]}-{view_end[:5]}",
-            'history_query': return_query.urlencode(),
-        })
+        if item.get('withdrawn'):
+            view = reverse('class_utilization') + '?' + urlencode({
+                'room': room, 'date': view_date, 'timetable_popup': 1,
+                'transfer_history': 1, 'transfer_preview': f"{view_start[:5]}-{view_end[:5]}",
+                'history_query': return_query.urlencode(),
+            })
+        else:
+            kind, transfer_pk = ('occurrence', item['transfer_id']) if item.get('transfer_id') else (
+                'booking', group.pk,
+            )
+            view = reverse('room_transfer_destination_timetable', args=(kind, transfer_pk))
+            if kind == 'booking':
+                view += '?' + urlencode({'booking': item['booking_id']})
+            view += ('&' if '?' in view else '?') + urlencode({
+                'history_query': return_query.urlencode(),
+            })
         withdraw_url = ''
-        if role(request.user) in CLASSROOM_OPERATOR_ROLES and not item.get('withdrawn') and upcoming(item, now):
+        if role(request.user) in CLASSROOM_OPERATOR_ROLES and allowed(request.user, item['from_room'].split('|')[0]) and not item.get('withdrawn') and upcoming(item, now):
             if item.get('transfer_id'):
                 withdraw_url = reverse('withdraw_room_transfer', args=('occurrence', item['transfer_id']))
             elif item.get('booking_id') and group:
@@ -298,7 +319,7 @@ def entry(request, now, periods, copies, group=None):
         if isinstance(withdrawn_at, str):
             withdrawn_at = datetime.fromisoformat(withdrawn_at)
         original_day = date.fromisoformat(item['date'])
-        results.append({**item, 'view': view, 'day': original_day, 'withdraw_url': withdraw_url,
+        results.append({**item, 'view': view, 'view_room': room, 'day': original_day, 'withdraw_url': withdraw_url,
                         'session_expired': not item.get('withdrawn') and not upcoming(item, now),
                         'timing_changed': (item['start'], item['end']) != (start, end),
                         'date_changed': original_day != day,
@@ -337,15 +358,11 @@ def matches(entry, filters):
         return False
     if filters['role'] and filters['role'] != entry['role']:
         return False
-    if filters['person'].casefold() not in entry['actor'].casefold():
-        return False
     for item in entry['sessions']:
         subject = item['subject_code'] + ' ' + item['subject']
         text = ' '.join([subject, item['faculty'], item['original'], item['destination'],
                          entry['reason'], entry['remarks'], entry['actor']])
-        if all(filters[key].casefold() in value.casefold() for key, value in (
-            ('from_room', item['original']), ('to_room', item['destination']), ('subject', subject), ('q', text),
-        )):
+        if filters['q'].casefold() in text.casefold():
             return True
     return False
 
@@ -353,13 +370,13 @@ def matches(entry, filters):
 @login_required
 @require_GET
 def history(request):
-    if role(request.user) not in ('ADMIN', 'DOI', 'HOI', 'HOD'):
+    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI', 'HOD'):
         raise Http404
     filters = {name: request.GET.get(name, '').strip() for name in
-               ('q', 'start', 'end', 'from_room', 'to_room', 'subject', 'person', 'role', 'status')}
+               ('q', 'start', 'end', 'role', 'status')}
     now = local_now()
     entries = []
-    groups = ClassroomTransferRequest.objects.filter(confirmed_at__isnull=False).select_related(
+    groups = ClassroomTransferRequest.objects.filter(confirmed_at__isnull=False, campus__iexact=request.user.campus or '').select_related(
         'initiated_by',
     ).prefetch_related('occurrences__withdrawn_by')
     for group in groups:
@@ -369,7 +386,9 @@ def history(request):
         periods.extend(group.data.get('withdrawn_sessions', []))
         if periods:
             entries.append(entry(request, now, periods, occurrences, group))
-    singles = ClassroomTransfer.objects.filter(request__isnull=True).exclude(destination_room_key='').select_related('withdrawn_by')
+    singles = ClassroomTransfer.objects.filter(request__isnull=True).exclude(destination_room_key='').filter(
+        Q(original_room_key__istartswith=(request.user.campus or '') + '|') | Q(destination_room_key__istartswith=(request.user.campus or '') + '|')
+    ).select_related('withdrawn_by')
     for item in singles:
         entries.append(entry(request, now, [session(item)], [item]))
     entries = sorted(
@@ -377,14 +396,15 @@ def history(request):
     )
     status_counts = {
         'all': len(entries),
-        'active': sum(item['status'] == 'Active' for item in entries),
-        'partly_active': sum(item['status'] == 'Partly active' for item in entries),
-        'expired': sum(item['status'] == 'Session expired' for item in entries),
-        'withdrawn': sum(item['status'] == 'Withdrawn' for item in entries),
+        'ongoing': sum(item['active_count'] > 0 and item['expired_count'] == 0
+                       and item['status'] != 'Withdrawn' for item in entries),
+        'overdue': sum(item['expired_count'] > 0 and item['status'] != 'Withdrawn' for item in entries),
+        'completed': sum(item['status'] == 'Withdrawn' for item in entries),
+        'cancelled': 0,
     }
     status_options = (
-        ('all', 'All Transfers'), ('active', 'Active'),
-        ('partly_active', 'Partly active'), ('expired', 'Session expired'), ('withdrawn', 'Withdrawn'),
+        ('all', 'All Schedules'), ('ongoing', 'Ongoing'), ('overdue', 'Overdue'),
+        ('completed', 'Completed'), ('cancelled', 'Cancelled'),
     )
     page_query = request.GET.copy()
     page_query.pop('page', None)
@@ -402,14 +422,15 @@ def history(request):
         summary.append({'key': key, 'label': label, 'count': status_counts[key],
                         'active': selected_status == ('' if key == 'all' else key),
                         'url': '?' + tab_query.urlencode() if tab_query else request.path})
-    if selected_status == 'active':
-        entries = [item for item in entries if item['status'] == 'Active']
-    elif selected_status == 'partly_active':
-        entries = [item for item in entries if item['status'] == 'Partly active']
-    elif selected_status == 'expired':
-        entries = [item for item in entries if item['status'] == 'Session expired']
-    elif selected_status == 'withdrawn':
+    if selected_status == 'ongoing':
+        entries = [item for item in entries if item['active_count'] > 0
+                   and item['expired_count'] == 0 and item['status'] != 'Withdrawn']
+    elif selected_status == 'overdue':
+        entries = [item for item in entries if item['expired_count'] > 0 and item['status'] != 'Withdrawn']
+    elif selected_status == 'completed':
         entries = [item for item in entries if item['status'] == 'Withdrawn']
+    elif selected_status == 'cancelled':
+        entries = []
     paginator = Paginator(entries, 10)
     page = request.GET.get('page')
     if page is None and (opened := request.GET.get('open')):

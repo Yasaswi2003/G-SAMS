@@ -2,7 +2,7 @@
 {% load static %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-32">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-36">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-15">
 <link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-50">
@@ -10,8 +10,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-73">
-{% if maintenance_operator %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=81">{% endif %}
+<link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-74">
+{% if maintenance_operator %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=82">{% endif %}
 {% if not timetable_layout or timetable_layout == 'base.html' %}<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">{% endif %}
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -35,6 +35,8 @@
         <input type="hidden" name="period" value="{{ selected_period }}">
         <input type="hidden" name="q" value="{{ search }}">
         <input type="hidden" name="include_weekends" id="cuIncludeWeekendsHidden" value="{% if include_weekends %}1{% else %}0{% endif %}">
+        {% if transfer_history_query %}<input type="hidden" name="history_query" value="{{ transfer_history_query }}">{% endif %}
+        {% if transfer_destination_booking_id %}<input type="hidden" name="booking" value="{{ transfer_destination_booking_id }}">{% endif %}
         {% if revision_context %}<input type="hidden" name="revision" value="{{ revision_context.token }}">{% endif %}
     </form>
     {% else %}
@@ -120,7 +122,7 @@
     <section class="cu-panel{% if selected_room_key %} cu-room-timetable{% endif %}" aria-label="Weekly timetable"{% if transfer_picker %} data-rt-timetable data-rt-room="{{ selected_room_key }}" data-rt-campus="{{ selected_campus }}" data-rt-week-start="{{ week_start|date:'Y-m-d' }}"{% endif %}{% if maintenance_operator and selected_room_key and not maintenance_picker and not transfer_destination_view %} data-cm-region data-cm-mode="timetable" data-campus="{{ selected_campus }}" data-building="{{ selected_building }}" data-building-label="{{ maintenance_building_label }}" data-floor="{{ selected_floor }}" data-room="{{ selected_room_key }}" data-room-label="{{ maintenance_room.room_name }}" data-date="{{ selected_date }}" data-today="{{ today_iso }}"{% endif %}>
         <div class="cu-panel-head cu-room-timetable-head">
             <div class="cu-room-timetable-heading">
-                {% if transfer_history_view or transfer_destination_view %}
+                {% if transfer_history_view and not transfer_destination_view %}
                 <h2>Room {{ maintenance_room.room_code }}</h2>
                 <p class="cu-timetable-room-meta">
                     Campus <strong>{{ maintenance_room.campus }}</strong> &middot;
@@ -147,9 +149,10 @@
                 {% endif %}
             </div>
             <div class="cu-panel-actions">
-                {% if transfer_destination_view %}
-                {% elif transfer_history_view %}
-                <a class="cu-button cu-button-primary" href="{{ transfer_history_back_url }}">Back to Transfer History</a>
+                {% if transfer_history_view %}
+                <a class="cu-button cu-button-primary" href="{{ transfer_history_back_url }}"{% if timetable_popup %} data-timetable-back{% endif %}>Back to Transfer History</a>
+                {% if transfer_destination_view %}<a class="cu-button cu-button-secondary" href="{{ export_url }}" id="cuExport"><i class="bx bx-download"></i> Download Excel</a>{% endif %}
+                {% elif transfer_destination_view %}
                 {% elif not maintenance_picker %}
                 <a class="cu-button cu-button-primary" href="{{ back_to_classrooms_url }}" data-cm-exit{% if timetable_popup %} data-timetable-back{% endif %}>Back to Classrooms</a>
                 <a class="cu-button cu-button-secondary" href="{{ export_url }}" id="cuExport"><i class="bx bx-download"></i> Download Excel</a>
@@ -161,13 +164,14 @@
                 {% endif %}
             </div>
         </div>
+        {% if transfer_picker_error %}<p class="cu-calendar-missing" role="alert">{{ transfer_picker_error }}</p>{% endif %}
         <p id="cuExportError" class="cu-calendar-missing" role="alert" hidden>The timetable download failed. Please try again.</p>
         {% if maintenance_operator and selected_room_key and not maintenance_picker and not transfer_history_view and not transfer_destination_view %}{% include 'workspace/maintenance_selection_bar.html' %}{% endif %}
         {% if transfer_picker %}
         {% include 'workspace/maintenance_selection_bar.html' with transfer_selection=True transfer_timetable=True %}
         {% endif %}
         {% if timetable_popup and data_error %}<p class="cu-calendar-missing" role="alert">{{ data_error }}</p>{% endif %}
-        {% if revision_popup or transfer_picker %}
+        {% if revision_popup or transfer_picker or transfer_destination_view %}
         <nav class="cu-week-nav" aria-label="Weekly timetable navigation">
             <a href="{{ previous_week_url }}">&larr; Previous Week</a>
             <a href="{{ current_week_url }}">Current Week</a>
@@ -181,7 +185,7 @@
         {% endif %}
         {% if not holiday_calendar_available %}<p class="cu-calendar-missing" role="note">The official holiday calendar has not been loaded for this period. No holiday dates have been assumed.</p>{% endif %}
         <!-- Above the timetable: Ask user whether they want to include weekends -->
-        {% if not transfer_history_view and not transfer_destination_view %}
+        {% if not transfer_history_view or transfer_destination_view %}
         <div class="cu-weekend-bar" id="cuWeekendBar">
             <div class="cu-weekend-toggle-wrap">
                 <span class="cu-weekend-prompt"><i class="bx bx-calendar-event"></i> Include weekends on timetable?</span>
@@ -277,10 +281,10 @@
 {{ booking_room_catalog_json|json_script:"cuBookingRoomCatalog" }}
 {% if not maintenance_picker and not revision_popup and not transfer_history_view %}{% if maintenance_operator %}
     {% include 'workspace/running_transfer_selection.html' %}
-    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=87"></script>
+    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=89"></script>
 {% endif %}{% endif %}
 
-<script src="{% static 'js/classroom_booking.js' %}?v=revision-15"></script>
+<script src="{% static 'js/classroom_booking.js' %}?v=revision-16"></script>
 <script src="{% static 'js/booking_live.js' %}?v=5"></script>
 <script>
 (function () {
@@ -503,7 +507,7 @@
             });
         });
     }
-    const enclosingModal = window.frameElement?.closest('#cuTimetableModal');
+    const enclosingModal = window.frameElement?.closest('#cuTimetableModal, #cuTransferHistoryTimetable');
     if (enclosingModal) {
         document.querySelector('[data-timetable-back]')?.addEventListener('click', event => {
             event.preventDefault();
@@ -614,7 +618,6 @@
     const bookingDialogsReady = window.Swal ? Promise.resolve() : new Promise(resolve => {
         document.addEventListener('DOMContentLoaded', resolve, {once: true});
     });
-
     // Read-only detail popups use DOM text nodes to keep record content safe.
     document.querySelectorAll('.cu-slot-booked:not([data-transfer-details], :disabled)').forEach(button=>{
         button.addEventListener('click', ()=>{

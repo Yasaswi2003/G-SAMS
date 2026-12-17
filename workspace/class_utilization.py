@@ -18,6 +18,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from usermanagement.models import User, UserGroups, ResearchFaculty
 from .models import ClassroomBooking, ClassroomTransfer, RoomMaster, TimeTableMaster
+from .booking_workflow import role
 
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -643,6 +644,10 @@ def _filters(request, rooms, schedules, semesters, reference_date=None, *, perio
     selected_campus = _normalise(request.GET.get("campus"))
     if selected_campus not in campus_labels:
         selected_campus = ""
+    if not selected_campus and role(request.user) == 'HOD':
+        assigned_campus = _normalise(request.user.campus)
+        if assigned_campus in campus_labels:
+            selected_campus = assigned_campus
 
     available_rooms = [
         room for room in rooms
@@ -768,6 +773,7 @@ def _csv_response(schedules, semester):
         "Day", "Start", "End", "Duration minutes", "Subject code", "Subject",
         "Course", "Section", "Batch", "Branch", "Degree", "Department",
         "College", "Instructor", "Instructor ID", "Instructor Email", "Matched room master",
+        "Updated Time",
     ))
     for row in schedules:
         writer.writerow((
@@ -778,6 +784,7 @@ def _csv_response(schedules, semester):
             row["degree_code"], row["dept_code"], row["college_code"],
             row["instructor_name"], row["instructor_id"], row.get("instructor_email", ""),
             "Yes" if row["room_master_match"] else "No",
+            f'{row["start_time"]}–{row["end_time"]}' if row.get("transferred") else "",
         ))
     return response
 
@@ -824,6 +831,14 @@ def class_utilization(request):
         rooms, room_by_key, room_aliases = [], {}, {}
         data_errors.append("The room master could not be loaded from the GITAM database.")
 
+    if active_role in ('ADMIN', 'CAMPUS_ADMIN', 'HOI', 'HOD'):
+        from .booking_workflow import campus_key
+        assigned_campus = campus_key(request.user.campus)
+        if assigned_campus:
+            rooms = [room for room in rooms if campus_key(room.get('campus')) == assigned_campus]
+        room_by_key = {room['key']: room for room in rooms}
+        room_aliases = {alias: keys & room_by_key.keys() for alias, keys in room_aliases.items()}
+
     master_room_by_key, master_room_aliases = room_by_key, room_aliases
     category_info = {key: (label, color) for key, label, color in REPORT_CATEGORIES}
     rooms = [
@@ -862,13 +877,14 @@ def class_utilization(request):
     selected_maintenance = None
     maintenance_focus = request.GET.get('maintenance_focus')
     if maintenance_focus:
-        if active_role not in ('ADMIN', 'DOI', 'HOI'):
+        if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI', 'HOD'):
             return HttpResponseForbidden('Maintenance details require DOI, HOI or Admin access.')
         if not maintenance_focus.isascii() or not maintenance_focus.isdecimal() or len(maintenance_focus) > 18:
             raise Http404('Maintenance schedule not found.')
         from .models import ClassroomMaintenance
         record = get_object_or_404(
             ClassroomMaintenance, pk=int(maintenance_focus), rooms__room_key=request.GET.get('room', ''),
+            campus__iexact=request.user.campus or '',
         )
         focus_room = room_by_key.get(request.GET.get('room', ''))
         if not focus_room or not selected_date:
@@ -1011,11 +1027,13 @@ def class_utilization(request):
 
     from .booking_workflow import can_request_booking, visible
     booking_role = active_role
+    transfer_picker_requested = request.GET.get('transfer') == 'running'
     transfer_picker = (
-        request.GET.get('transfer') == 'running' and classroom_operator
+        transfer_picker_requested and classroom_operator
         and bool(filters['selected_room_key']) and not maintenance_picker and not revision_popup
         and not transfer_history_view
     )
+    transfer_picker_error = ''
     transfer_booking_preview = False
     if (transfer_picker or preview_periods) and classroom_operator:
         from .running_transfer import campus_code
@@ -1024,6 +1042,15 @@ def class_utilization(request):
                            and campus_code(request.user.campus) == campus_code(source_room['campus_key']))
         transfer_picker = transfer_picker and same_campus
         transfer_booking_preview = bool(preview_periods and same_campus)
+        if transfer_picker_requested and not same_campus:
+            assigned = request.user.campus or 'your assigned campus'
+            source_campus = source_room['campus_key'] if source_room else 'this room'
+            transfer_picker_error = (
+                f'Room transfers can only be started from rooms on your assigned campus ({assigned}). '
+                f'This room belongs to {source_campus}.'
+            )
+    elif transfer_picker_requested and classroom_operator:
+        transfer_picker_error = 'Room transfer selection could not start. Select a room and try again.'
     is_reviewer = booking_role == 'DOI'
     pending_requests_count = visible(request.user, booking_role).filter(
         booking_source='hod_request', status='pending',
@@ -1666,6 +1693,7 @@ def class_utilization(request):
                                             if room['building_key']==filters['selected_building']), ''),
         "maintenance_reasons": available_reasons() if classroom_operator and not maintenance_picker else [],
         "today_iso": today.isoformat(),
+        "transfer_max_date": (today + timedelta(days=366)).isoformat(),
         "booking_room_catalog_json": booking_room_catalog_data,
         "booking_events": booking_events,
         "include_weekends": include_weekends,
@@ -1675,21 +1703,34 @@ def class_utilization(request):
         "can_book": not maintenance_picker and not transfer_history_view and not transfer_destination and (
             revision_context is not None or (
                 can_request_booking(request.user, booking_role)
-                and booking_role in ("DOI", "ADMIN", "HOD")
+                and booking_role in ("DOI", "ADMIN", "CAMPUS_ADMIN", "HOD")
             )
         ),
         "is_reviewer": is_reviewer,
         "pending_requests_count": pending_requests_count,
         "export_url": f"?{params.urlencode()}",
         "data_error": " ".join(data_errors),
+        "transfer_picker_error": transfer_picker_error,
     }
     context['timetable_popup'] = timetable_popup
     context['transfer_destination_view'] = bool(transfer_destination)
     context['transfer_destination_weeks'] = transfer_destination['weeks'] if transfer_destination else []
-    context['transfer_history_view'] = transfer_history_view
+    context['transfer_destination_booking_id'] = transfer_destination.get('booking_id') if transfer_destination else ''
+    context['transfer_history_query'] = request.GET.get('history_query', '')
+    transfer_history_destination_view = bool(transfer_destination and request.GET.get('history_query'))
+    context['transfer_history_view'] = transfer_history_view or transfer_history_destination_view
     if transfer_history_view:
         history_url = reverse('room_transfer_history')
         history_query = QueryDict(request.GET.get('history_query', ''))
+        entry_id = history_query.get('open', '')
+        if re.fullmatch(r'transfer-(?:group|single)-[0-9]+', entry_id):
+            history_url += f'?{history_query.urlencode()}'
+            if not re.fullmatch(r'[0-9]{1,9}', history_query.get('history_scroll', '')):
+                history_url += f'#{entry_id}'
+        context['transfer_history_back_url'] = history_url
+    elif transfer_history_destination_view:
+        history_url = reverse('room_transfer_history')
+        history_query = QueryDict(request.GET['history_query'])
         entry_id = history_query.get('open', '')
         if re.fullmatch(r'transfer-(?:group|single)-[0-9]+', entry_id):
             history_url += f'?{history_query.urlencode()}'

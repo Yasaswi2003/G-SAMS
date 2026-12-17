@@ -56,7 +56,7 @@ def maintenance_access(view):
     @login_required
     @wraps(view)
     def guarded(request, *args, **kwargs):
-        if role(request.user) not in CLASSROOM_OPERATOR_ROLES:
+        if role(request.user) not in (*CLASSROOM_OPERATOR_ROLES, 'CAMPUS_ADMIN'):
             return HttpResponseForbidden('Classroom maintenance requires DOI or Admin access.')
         return view(request, *args, **kwargs)
     return guarded
@@ -315,18 +315,23 @@ def affected_bookings(affected, windows, catalog):
                            'department': booking.requester_department, 'subject': booking.subject_name,
                            'subject_code': booking.subject_code, 'status': booking.management_status_label,
                            'blocking': booking.status in ('hod_approved','confirmed'), 'on_hold': booking.status=='pending'})
-    terms = {}
     transfers_by_date = defaultdict(list)
-    for transfer in ClassroomTransfer.objects.active().filter(Q(class_date__in=by_date) | Q(destination_date__in=by_date)):
+    related_transfers = list(ClassroomTransfer.objects.active().filter(
+        (Q(class_date__in=by_date) | Q(destination_date__in=by_date))
+        & (Q(original_room_key__in=keys) | Q(destination_room_key__in=keys))
+    ))
+    timetable_room_keys = keys | {transfer.original_room_key for transfer in related_transfers}
+    for transfer in related_transfers:
         for day in {transfer.class_date, transfer.destination_date} & by_date.keys():
             transfers_by_date[day].append(transfer)
+    terms = {}
     semesters = cu._load_semester_choices()
     for day,spans in by_date.items():
         term = cu.get_current_semester(day)
         if term not in terms:
             if term not in semesters:
                 raise ValueError(f'Timetable data is unavailable for {term}. Maintenance overlaps cannot be reviewed.')
-            terms[term] = cu._load_timetable(term, by_key, aliases)
+            terms[term] = cu._load_timetable(term, by_key, aliases, room_keys=timetable_room_keys)
         for row in cu.apply_room_transfers(terms[term], transfers_by_date[day], by_key, week_start=day):
             if day == now.date() and row['end_minutes'] <= cu._minutes(now.time()):
                 continue
@@ -614,10 +619,15 @@ def schedule(request):
         data = read_json(request)
         record_id = data.get('id') or None
         catalog = _load_room_catalog()
+        assigned_campus = str(request.user.campus or '').strip().upper()
+        if role(request.user) != 'DOI':
+            catalog = ([room for room in catalog[0] if room.get('campus_key') == assigned_campus],
+                       {key: room for key, room in catalog[1].items() if room.get('campus_key') == assigned_campus},
+                       catalog[2])
         classrooms_only = data.get('classrooms_only') is True
         extending = 'extend_until' in data
         now = local_now()
-        record = get_object_or_404(ClassroomMaintenance, pk=record_id, state='open') if record_id else None
+        record = get_object_or_404(ClassroomMaintenance, pk=record_id, state='open', campus__iexact=request.user.campus or '') if record_id else None
         if classrooms_only or extending:
             if record is None:
                 raise ValueError('Open an existing classroom maintenance record before editing classrooms.')
@@ -685,7 +695,7 @@ def schedule(request):
             raise ValueError('Review the updated schedule before confirming.')
         with transaction.atomic():
             lock_bookings()
-            record = get_object_or_404(ClassroomMaintenance,pk=record_id,state='open') if record_id else None
+            record = get_object_or_404(ClassroomMaintenance,pk=record_id,state='open',campus__iexact=request.user.campus or '') if record_id else None
             if (record.updated_at.isoformat() if record else '') != confirmed['version']:
                 raise ValueError('This schedule changed. Reopen it before updating.')
             overlaps = review_schedule()
@@ -774,7 +784,7 @@ def finish(request, pk):
             raise ValueError('Keep the reason within 5,000 characters.')
         with transaction.atomic():
             lock_bookings()
-            record = get_object_or_404(ClassroomMaintenance,pk=pk,state='open')
+            record = get_object_or_404(ClassroomMaintenance,pk=pk,state='open',campus__iexact=request.user.campus or '')
             if action == 'cancel':
                 first = record.windows.first()
                 now = local_now()
@@ -800,7 +810,7 @@ def undo_floor(request):
     try:
         data = read_json(request)
         signed = loads(data.get('token') or '', salt=FLOOR_UNDO_SALT, max_age=900)
-        if signed['user'] != request.user.pk:
+        if signed['user'] != request.user.pk or (role(request.user) != 'DOI' and str(signed.get('campus', '')).casefold() != str(request.user.campus or '').casefold()):
             raise BadSignature
         reason = str(data.get('reason') or '').strip()
         if len(reason) > 5000:
@@ -866,15 +876,20 @@ def undo_floor(request):
 @require_GET
 def manage(request):
     active_role = role(request.user)
-    if active_role not in ('ADMIN', 'DOI', 'HOI'):
+    if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI', 'HOD'):
         return HttpResponseForbidden('Maintenance history requires DOI, HOI or Admin access.')
     from .class_utilization import _campus_filter_options, _load_room_catalog
     rooms, rooms_by_key, _ = _load_room_catalog()
+    assigned_campus = str(request.user.campus or '').strip().upper()
+    rooms = [room for room in rooms if room.get('campus_key') == assigned_campus]
+    rooms_by_key = {key: room for key, room in rooms_by_key.items() if room.get('campus_key') == assigned_campus}
     filters={field:request.GET.get(field,'').strip() for field in ('campus','building','floor','room','status','date','q')}
-    campuses = _campus_filter_options(rooms, ClassroomMaintenance.objects.order_by().values_list('campus', flat=True).distinct(), filters['campus'])
+    maintenance_campuses = ClassroomMaintenance.objects.filter(campus__iexact=request.user.campus or '').order_by().values_list('campus', flat=True).distinct()
+    campuses = _campus_filter_options(rooms, maintenance_campuses, filters['campus'])
     queryset=ClassroomMaintenance.objects.select_related('created_by','updated_by').prefetch_related(
         'rooms', 'windows',
     )
+    queryset = queryset.filter(campus__iexact=request.user.campus or '')
     reference = request.GET.get('reference', '')
     if reference:
         queryset = queryset.filter(pk=reference) if reference.isascii() and reference.isdecimal() and len(reference) <= 18 else queryset.none()
@@ -909,17 +924,13 @@ def manage(request):
         status_ids[maintenance_status(record, now).lower()].append(record.pk)
     counts = Counter({key: len(ids) for key, ids in status_ids.items()})
     counts['all'] = sum(counts.values())
-    counts['active'] = counts['upcoming'] + counts['ongoing'] + counts['overdue']
     statuses = (
-        ('all', 'All Schedules'), ('active', 'Open'), ('upcoming', 'Upcoming'),
-        ('ongoing', 'Ongoing'), ('overdue', 'Overdue'), ('completed', 'Completed'),
+        ('all', 'All Schedules'), ('ongoing', 'Ongoing'), ('overdue', 'Overdue'), ('completed', 'Completed'),
         ('cancelled', 'Cancelled'),
     )
     selected_status = filters['status']
     if selected_status in ('completed', 'cancelled'):
         queryset = queryset.filter(state=selected_status)
-    elif selected_status == 'active':
-        queryset = queryset.filter(state='open')
     elif selected_status in ('upcoming', 'ongoing', 'overdue'):
         queryset = queryset.filter(pk__in=status_ids[selected_status])
     page=Paginator(queryset.distinct(),25).get_page(request.GET.get('page'))
