@@ -474,6 +474,15 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
             overrides = overrides.filter(faculty_id__iexact=faculty_id)
         transfers = list(overrides)
         if transfers:
+            if occupancy_only:
+                schedules = _load_timetable(
+                    semester, room_by_key, aliases, teacher_email_map, occupancy_only=True,
+                )
+                schedules = apply_room_transfers(schedules, transfers, room_by_key, week_start=monday)
+                scope = {room_key} if room_key is not None else room_keys
+                if scope:
+                    schedules = [row for row in schedules if row['room_key'] in scope]
+                return [row for row in schedules if row['room_key']]
             schedules = _load_timetable(
                 semester, room_by_key, aliases, teacher_email_map, faculty_id=faculty_id,
             )
@@ -507,7 +516,10 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
             scope |= Q(scope_faculty__in=room_or_faculty_ids)
         rows = rows.alias(campus_key=Upper(Trim('campus_code')), room_alias=Upper(Trim('room_number'))).filter(scope)
     if occupancy_only:
-        fields = ("weekday", "from_time", "to_time", "dept_code", "campus_code", "room_number", "building_name")
+        fields = (
+            "id", "subject_code", "weekday", "from_time", "to_time", "dept_code",
+            "campus_code", "empid", "room_number", "building_name",
+        )
     else:
         fields = (
             "id", "subject_code", "subject_name", "weekday", "from_time", "to_time",
@@ -548,9 +560,23 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
             continue
         if occupancy_only:
             if room:
+                subject_code = str(row["subject_code"] or "").strip() or "N/A"
                 schedules.append({
-                    "room_key": room["key"], "weekday": day, "start_minutes": start_minutes,
-                    "end_minutes": end_minutes, "dept_code": row["dept_code"],
+                    "room_key": room["key"], "campus": room["campus"],
+                    "campus_key": room["campus_key"], "building": room["building"],
+                    "building_key": room["building_key"], "room_code": room["room_code"],
+                    "room_name": room["room_name"], "room_type_label": room["room_type_label"],
+                    "subject_code": subject_code,
+                    "room_master_match": True, "weekday": day,
+                    "start_minutes": start_minutes, "end_minutes": end_minutes,
+                    "duration_minutes": end_minutes - start_minutes,
+                    "dept_code": row["dept_code"],
+                    "id": row["id"],
+                    "occurrence_key": sha256(json.dumps([
+                        semester, room["key"], day, _normalise(row["empid"]),
+                        _normalise(subject_code), start.isoformat(), end.isoformat(),
+                    ]).encode()).hexdigest(),
+                    "exact_start": start.isoformat(), "exact_end": end.isoformat(),
                 })
             continue
         campus = room["campus"] if room else str(row["campus_code"] or "").strip()
@@ -965,6 +991,12 @@ def class_utilization(request):
     timetable_popup = not revision_popup and (maintenance_picker or request.GET.get('timetable_popup') == '1' and bool(filters['selected_room_key']))
     transfer_history_view = bool(timetable_popup and not maintenance_picker and preview_periods
                                  and request.GET.get('transfer_history') == '1')
+    compact_schedule = (
+        not filters['selected_room_key'] and not filters['search']
+        and not timetable_popup and not revision_popup and not transfer_destination
+        and request.GET.get('export') != 'csv'
+    )
+    render_timetable = bool(filters['selected_room_key']) or maintenance_picker
     scoped_room = filters['selected_room_key'] if timetable_popup or revision_popup else ''
     timetable_scope = {'room_key': scoped_room} if scoped_room else (
         {'room_keys': {room['key'] for room in filters['room_choices']}}
@@ -975,7 +1007,8 @@ def class_utilization(request):
         try:
             schedules = _load_timetable(
                 filters["selected_semester"], master_room_by_key, master_room_aliases,
-                teacher_emails, week_start=week_start, **timetable_scope
+                teacher_emails, week_start=week_start, occupancy_only=compact_schedule,
+                **timetable_scope
             )
         except (DatabaseError, KeyError, TypeError, ValueError):
             data_errors.append("The selected timetable term could not be loaded.")
@@ -988,6 +1021,7 @@ def class_utilization(request):
         try:
             card_schedules = _load_timetable(
                 current_term, room_by_key, room_aliases, teacher_emails, week_start=today,
+                occupancy_only=compact_schedule,
             )
         except (DatabaseError, KeyError, TypeError, ValueError):
             card_schedules = []
@@ -1224,7 +1258,7 @@ def class_utilization(request):
     scheduled_hours = sum(hours_by_day.values())
     busiest_day = max(hours_by_day, key=hours_by_day.get) if any(hours_by_day.values()) else "—"
 
-    timed_schedules = [*schedules, *transfer_out]
+    timed_schedules = [*schedules, *transfer_out] if render_timetable else []
     if timed_schedules:
         grid_start = min(
             TIME_START_DEFAULT,
@@ -1259,8 +1293,9 @@ def class_utilization(request):
         if row["room_key"]:
             occupancy[(row["room_key"], row["weekday"])].append(row)
     classes_by_day = defaultdict(list)
-    for row in filters["classes"]:
-        classes_by_day[row["weekday"]].append(row)
+    if render_timetable:
+        for row in filters["classes"]:
+            classes_by_day[row["weekday"]].append(row)
     blocking_by_room_day = defaultdict(list)
     for booking in blocking_events:
         blocking_by_room_day[(booking["room_key"], booking["weekday"])].append(booking)
@@ -1270,30 +1305,30 @@ def class_utilization(request):
     maintenance_rooms = {room['key'] for room in rooms
                          if not filters['selected_campus'] or room['campus_key'] == filters['selected_campus']}
     maintenance_windows = window_map(week_start, week_end, maintenance_rooms)
-    for room_key in candidate_room_keys:
-        if room_by_key[room_key].get('maintenance'):
-            continue
-        for day in selected_days:
-            if (day, room_by_key[room_key]['campus']) in closed_days:
+    if render_timetable:
+        for room_key in candidate_room_keys:
+            if room_by_key[room_key].get('maintenance'):
                 continue
-            day_events = occupancy.get((room_key, day), [])
-            if any(not any(
-                _minutes(window.start) < (hour + 1) * 60 and _minutes(window.end) > hour * 60
-                for window in maintenance_windows.get((room_key, week_start + timedelta(days=DAYS.index(day))), ())
-            ) and not any(
-                event["start_minutes"] < (hour + 1) * 60
-                and event["end_minutes"] > hour * 60
-                for event in day_events
-            ) and not any(
-                booking["room_key"] == room_key
-                and booking["weekday"] == day
-                and booking["start_minutes"] < (hour + 1) * 60
-                and booking["end_minutes"] > hour * 60
-                for booking in blocking_by_room_day.get((room_key, day), ())
-            ) for hour in range(summary_grid_start, summary_grid_end)):
-                available_room_keys.add(room_key)
-                break
-
+            for day in selected_days:
+                if (day, room_by_key[room_key]['campus']) in closed_days:
+                    continue
+                day_events = occupancy.get((room_key, day), [])
+                if any(not any(
+                    _minutes(window.start) < (hour + 1) * 60 and _minutes(window.end) > hour * 60
+                    for window in maintenance_windows.get((room_key, week_start + timedelta(days=DAYS.index(day))), ())
+                ) and not any(
+                    event["start_minutes"] < (hour + 1) * 60
+                    and event["end_minutes"] > hour * 60
+                    for event in day_events
+                ) and not any(
+                    booking["room_key"] == room_key
+                    and booking["weekday"] == day
+                    and booking["start_minutes"] < (hour + 1) * 60
+                    and booking["end_minutes"] > hour * 60
+                    for booking in blocking_by_room_day.get((room_key, day), ())
+                ) for hour in range(summary_grid_start, summary_grid_end)):
+                    available_room_keys.add(room_key)
+                    break
     classify_room_cards = bool(filters['selected_building'] and not filters['selected_room_key'])
     rooms_with_open_slots = set()
     rooms_with_booked_slots = set()
@@ -1301,7 +1336,53 @@ def class_utilization(request):
     grid_rows = []
     campuses_in_view = {room_by_key[key]['campus'] for key in candidate_room_keys if key in room_by_key}
     annotations = {day: day_annotations(week_dates[day], campuses_in_view) for day in visible_days}
-    for hour in range(grid_start, grid_end):
+    if classify_room_cards and not render_timetable:
+        for hour in range(summary_grid_start, summary_grid_end):
+            for day in selected_days:
+                booking_date = week_dates[day]
+                classify_slot = booking_date > today or (
+                    booking_date == today and (hour + 1) * 60 > current_minutes
+                )
+                if not classify_slot:
+                    continue
+                start_minutes, end_minutes = hour * 60, (hour + 1) * 60
+                scheduled_keys = {
+                    key for key in candidate_room_keys
+                    if any(event['start_minutes'] < end_minutes and event['end_minutes'] > start_minutes
+                           for event in occupancy.get((key, day), ()))
+                }
+                approved_keys = {
+                    event['room_key'] for event in blocking_events
+                    if event['status'] in ('hod_approved', 'confirmed') and event['weekday'] == day
+                    and event['start_minutes'] < end_minutes and event['end_minutes'] > start_minutes
+                }
+                rooms_with_booked_slots.update(
+                    key for key in scheduled_keys | approved_keys
+                    if (day, room_by_key[key]['campus']) not in closed_days
+                )
+                if booking_date == today and hour * 60 < current_minutes:
+                    continue
+                unavailable_keys = scheduled_keys | {
+                    event['room_key'] for event in blocking_events
+                    if event['weekday'] == day and event['start_minutes'] < end_minutes
+                    and event['end_minutes'] > start_minutes
+                } | {
+                    event['room_key'] for event in booking_events
+                    if event['status'] in ('pending', 'hod_approved', 'confirmed')
+                    and event['weekday'] == day and event['start_minutes'] < end_minutes
+                    and event['end_minutes'] > start_minutes
+                } | {
+                    key for key in candidate_room_keys
+                    if any(_minutes(window.start) < end_minutes and _minutes(window.end) > start_minutes
+                           for window in maintenance_windows.get((key, booking_date), ()))
+                }
+                rooms_with_open_slots.update(
+                    key for key in candidate_room_keys
+                    if key not in unavailable_keys and not room_by_key[key].get('maintenance')
+                    and (day, room_by_key[key]['campus']) not in closed_days
+                )
+
+    for hour in (range(grid_start, grid_end) if render_timetable else ()):
         grid_row = {
             "label": f"{hour:02d}:00 - {hour + 1:02d}:00",
             "start_time": f"{hour:02d}:00",
@@ -1691,7 +1772,7 @@ def class_utilization(request):
         ) if candidate_rooms else 0,
         "busiest_day": busiest_day,
         "unmatched_count": sum(not row["room_master_match"] for row in filters["classes"]),
-        "show_schedule": bool(filters["selected_room_key"]) or maintenance_picker,
+        "show_schedule": render_timetable,
         "maintenance_picker": maintenance_picker,
         "maintenance_room": room_by_key.get(filters['selected_room_key']),
         "maintenance_building_label": next((room['building'] for room in rooms
