@@ -15,7 +15,7 @@
                             {% if transfer_picker %}
                             <label class="cm-day-control" hidden><input type="checkbox" data-rt-day="{{ header.iso_date }}" aria-label="Select all eligible periods on {{ header.day }} {{ header.date }}"> Select all</label>
                             {% endif %}
-                            <div><span class="cu-day-date">{{ header.date }}</span></div>{% for holiday in header.holidays %}<span class="cu-public-holiday-heading"><i class="bx bx-calendar-event" aria-hidden="true"></i><strong>PUBLIC HOLIDAY</strong><b>{{ holiday.name|upper }}</b><small>{{ holiday.date|date:'d F Y' }}</small></span>{% endfor %}
+                            <div><span class="cu-day-date">{{ header.date }}</span></div>{% for holiday in header.holidays %}<span class="cu-public-holiday-heading" title="{{ holiday.name }} - {{ holiday.date|date:'d F Y' }}" aria-label="Public holiday: {{ holiday.name }}, {{ holiday.date|date:'d F Y' }}"><strong>PUBLIC HOLIDAY</strong><b>{{ holiday.name|upper }}</b></span>{% endfor %}
                         </th>
                         {% endfor %}
                     </tr>
@@ -32,13 +32,13 @@
                         </th>
                         {% for cell in row.cells %}
                         {% if not cell.covered_by_class %}
-                        <td data-day="{{ cell.day }}"{% if cell.rowspan %} rowspan="{{ cell.rowspan }}"{% endif %}{% if cell.maintenance_focus_start %} id="maintenance-focus"{% elif cell.transfer_focus_start %} id="transfer-focus"{% endif %}{% if maintenance_operator and selected_room_key and not maintenance_picker %} data-cm-date="{{ cell.booking_date }}"{% endif %} class="{% if cell.highlighted or cell.maintenance_focused %}cu-selected-booking-period{% endif %} {% if cell.is_holiday %}cu-official-holiday{% endif %}{% if cell.has_maintenance %} cm-maintenance-cell{% endif %}" style="position:relative;">
+                        <td data-day="{{ cell.day }}"{% if cell.rowspan %} rowspan="{{ cell.rowspan }}"{% endif %}{% if cell.maintenance_focus_start %} id="maintenance-focus"{% elif cell.transfer_focus_start %} id="transfer-focus"{% endif %}{% if maintenance_operator and selected_room_key and not maintenance_picker %} data-cm-date="{{ cell.booking_date }}"{% endif %} class="{% if cell.highlighted and not cell.has_maintenance or cell.maintenance_focused and not cell.has_maintenance %}cu-selected-booking-period{% endif %} {% if cell.is_holiday %}cu-official-holiday{% endif %}{% if cell.has_maintenance %} cm-maintenance-cell{% endif %}" style="position:relative;">
                             {% if cell.holiday_message %}<div class="cu-holiday-message" role="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4m8-4v4M3 10h18M3 3l18 18M21 15V6a2 2 0 0 0-2-2H9M5 4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2"/></svg><span>Public Holiday &ndash; No classroom bookings available</span></div>{% endif %}
                             <div class="cu-cell-inner">
                             {% if cell.maintenance_available %}
                             <label class="cm-slot-control" hidden><input type="checkbox" data-cm-slot data-id="open:{{ cell.booking_date }}:{{ row.start_time }}" data-date="{{ cell.booking_date }}" data-start="{{ row.start_time }}" data-end="{{ row.end_time }}" aria-label="Select {{ cell.day }} {{ row.start_time }} to {{ row.end_time }} for maintenance"><i class="bx bx-plus-circle" aria-hidden="true"></i><span>BOOK</span></label>
                             {% endif %}
-                            {% if cell.has_maintenance %}<span class="cm-slot-label"><i class="bx bx-wrench" aria-hidden="true"></i> Under Maintenance</span>{% endif %}
+                            {% if cell.has_maintenance %}<span class="cm-slot-label cu-slot-vacant"><span><i class="bx bx-wrench" aria-hidden="true"></i> Under Maintenance</span></span>{% endif %}
 
                             <!-- Scheduled classes from the master timetable -->
                             {% for class in cell.events %}

@@ -430,7 +430,7 @@ def classroom_requests(request):
             qs = qs.none()
     if request.GET.get('q'):
         query = request.GET['q']
-        qs = qs.filter(Q(teacher_name__icontains=query) | Q(purpose__icontains=query) | Q(teacher_id__icontains=query) | Q(room_code__icontains=query) | Q(building_name__icontains=query))
+        qs = qs.filter(Q(teacher_id__icontains=query) | Q(room_code__icontains=query))
     from django.db.models import Count
     counts = dict(qs.order_by().values('status').annotate(total=Count('pk')).values_list('status', 'total'))
     groups = [('all', 'All Requests', tuple(value for value, label in Booking.STATUS_CHOICES)),

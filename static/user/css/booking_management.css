@@ -151,8 +151,8 @@ dialog.bw-row-menu[open] button.bw-menu-danger:hover{background:#fff1f1}
 .classroom-design.bw .bw-table th:nth-child(2){width:15%}
 .classroom-design.bw .bw-table th:nth-child(3){width:16%}
 .classroom-design.bw .bw-table th:nth-child(4){width:11%}
-.classroom-design.bw .bw-table th:nth-child(5){width:16%}
-.classroom-design.bw .bw-table th:nth-child(6){width:25%}
+.classroom-design.bw .bw-table th:nth-child(5){width:24%}
+.classroom-design.bw .bw-table th:nth-child(6){width:17%}
 .classroom-design.bw .bw-classroom{white-space:nowrap;font-size:11px}
 .classroom-design.bw .bw-classroom span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .classroom-design.bw .bw-table td small{font-size:10px!important;color:#83948a}
@@ -163,7 +163,7 @@ dialog.bw-row-menu[open] button.bw-menu-danger:hover{background:#fff1f1}
 .classroom-design.bw .bw-actions button.bw-request-changes{background:#f1f6ff;border-color:#b9cee5;color:#3d709e}
 .classroom-design.bw .bw-actions button.bw-danger{background:#b93549;border-color:#b93549;color:white}
 .classroom-design.bw .bw-actions button:hover{filter:brightness(.96)}
-.classroom-design.bw .bw-badge{padding:5px 8px;border-radius:6px;font-size:10px;line-height:1.5;white-space:normal;max-width:100%;font-weight:500}
+.classroom-design.bw .bw-badge{padding:5px 8px;border-radius:6px;font-size:10px;line-height:1.5;white-space:nowrap;max-width:100%;font-weight:500}
 .classroom-design.bw .bw-badge{font-size:13px!important;font-weight:600!important}
 .classroom-design.bw .bw-table .bw-badge{font-size:13px!important;font-weight:600!important}
 .classroom-design.bw .bw-badge.bw-pending{background:#fff0bf!important;color:#876516!important}

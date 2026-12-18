@@ -938,7 +938,7 @@ def manage(request):
         queryset = queryset.filter(state=selected_status)
     elif selected_status in ('upcoming', 'ongoing', 'overdue'):
         queryset = queryset.filter(pk__in=status_ids[selected_status])
-    page=Paginator(queryset.distinct(),25).get_page(request.GET.get('page'))
+    page=Paginator(queryset.distinct(),10).get_page(request.GET.get('page'))
     params = request.GET.copy()
     params.pop('page', None)
     params.pop('status', None)

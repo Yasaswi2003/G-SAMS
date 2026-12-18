@@ -17,6 +17,8 @@ from django.utils import timezone
 from .booking_workflow import role
 from .models import ClassroomBooking as Booking, ClassroomBookingHistory, ClassroomTransfer
 
+BOOKING_ANALYTICS_ENABLED = False  # Temporarily disabled for Admin and HOD.
+
 
 def series(qs, field):
     return [{'label': row[field] or 'Unassigned', 'value': row['total']} for row in qs.values(field).annotate(total=Count('id')).order_by('-total', field)]
@@ -387,6 +389,8 @@ def _semester_to_date_range(day):
 @login_required
 @require_GET
 def analytics_page(request):
+    if not BOOKING_ANALYTICS_ENABLED:
+        return HttpResponse('Booking analytics is temporarily unavailable.', status=503)
     if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'HOD'):
         return HttpResponseForbidden('Booking analytics access is not available for this role.')
     from . import class_utilization as cu
@@ -610,6 +614,8 @@ def analytics_page(request):
 @login_required
 @require_GET
 def analytics_data(request):
+    if not BOOKING_ANALYTICS_ENABLED:
+        return JsonResponse({'error': 'Booking analytics is temporarily unavailable.'}, status=503)
     if role(request.user) != 'ADMIN':
         return JsonResponse({'error':'Only Admin can access booking analytics.'},status=403)
     try:

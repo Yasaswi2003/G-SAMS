@@ -7,3 +7,6 @@
 .classroom-design.bw .bw-table td small{font-size:12px;line-height:1.6}
 .classroom-design.bw .bw-table .bw-badge{font-size:12px;padding:5px 9px}
 .classroom-design.bw .bw-actions button{font-size:12px;padding:7px 10px}
+#bw-requests-panel .bw-filters{grid-template-columns:260px 220px 220px auto}
+@media(max-width:1000px){#bw-requests-panel .bw-filters{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){#bw-requests-panel .bw-filters{grid-template-columns:1fr}}

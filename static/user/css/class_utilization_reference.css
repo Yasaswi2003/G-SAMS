@@ -66,12 +66,12 @@
 
 /* Room panel */
 .classroom-design.cu-ref .cu-selection-panel{margin:16px 0 0;padding:0;container-type:normal}
-.cu-ref .cu-classroom-selection-head{align-items:center;padding:12px 20px;border-bottom:1px solid var(--line);margin:0}
+.cu-ref .cu-classroom-selection-head{align-items:center;flex-wrap:nowrap;padding:12px 20px;border-bottom:1px solid var(--line);margin:0}
 .classroom-design.cu-ref .cu-selection-panel h2{margin:0;font-size:1.2rem;font-weight:700;color:var(--ink)}
 .cu-ref .cu-selection-note{margin:2px 0 0;color:var(--muted);font-size:.88rem}
-.cu-ref .cm-selection-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.cu-ref .cu-classroom-search{height:40px;width:220px;padding:0 12px 0 34px;border:1px solid var(--line);border-radius:8px;font-size:15px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235F6E75' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 11px center/16px}
-.cu-ref .cu-classroom-selection-head .cm-selection-actions .cu-classroom-search{padding-inline-start:32px;color:var(--ink)}
+.cu-ref .cu-classroom-selection-head .cm-selection-actions{display:flex;gap:8px;flex-wrap:nowrap;align-items:center}
+.cu-ref .cu-classroom-search{height:40px;width:160px;padding:0 12px 0 34px;border:1px solid var(--line);border-radius:8px;font-size:15px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235F6E75' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 11px center/16px}
+.cu-ref .cu-classroom-selection-head .cm-selection-actions .cu-classroom-search{width:160px;min-width:0;flex:0 1 160px;padding-inline-start:32px;color:var(--ink)}
 .cu-ref .cu-classroom-search::placeholder{color:var(--muted);opacity:1}
 .cu-ref .cu-selection-panel>:is(.cu-floor-accordions,.cu-classroom-cards,.cu-category-legend,[data-classroom-empty],.cu-selected-classroom){margin-left:20px;margin-right:20px}
 
@@ -289,6 +289,10 @@ body:has(.cu-popup-page.cu-booking-open) .swal2-container.swal2-backdrop-show{
 .cu-page .cu-room-timetable-head h2 { margin: 0 0 3px; font-size: 1rem !important; }
 .cu-embedded-timetable .cu-room-timetable-head h2 { display: none; }
 .cu-room-timetable-heading { min-width: 0; }
+.cu-popup-page.cu-maintenance-timetable-embedded .cu-panel .cu-room-timetable-head{flex-wrap:nowrap}
+.cu-popup-page.cu-maintenance-timetable-embedded .cu-room-timetable-heading{flex:1 1 auto}
+.cu-popup-page.cu-maintenance-timetable-embedded .cu-room-timetable-head .cu-timetable-room-meta{flex-wrap:nowrap;white-space:nowrap}
+.cu-popup-page.cu-maintenance-timetable-embedded .cu-room-timetable-head .cu-panel-actions{flex:0 0 auto}
 .cu-page .cu-room-timetable-head .cu-timetable-room-meta {
     display: flex;
     align-items: baseline;
@@ -316,11 +320,20 @@ body:has(.cu-popup-page.cu-booking-open) .swal2-container.swal2-backdrop-show{
     min-height: 32px !important;
     padding-block: 0;
 }
+@media(max-width:760px){
+    .cu-popup-page.cu-maintenance-timetable-embedded .cu-panel .cu-room-timetable-head{flex-wrap:wrap}
+    .cu-popup-page.cu-maintenance-timetable-embedded .cu-room-timetable-heading{flex:1 1 100%}
+    .cu-popup-page.cu-maintenance-timetable-embedded .cu-room-timetable-head .cu-timetable-room-meta{flex-wrap:wrap;white-space:normal}
+}
 .cu-page .cu-weekend-bar { padding: 6px 14px; gap: 6px 14px; flex-wrap: wrap; }
 .cu-page .cu-hours-control { flex-wrap: wrap; gap: 5px 8px; }
 .cu-page .cu-hours-control select { height: 30px; padding: 0 8px; }
 .cu-page .cu-grid thead th:not(.cu-official-holiday) { background: #fff; padding-block: 5px; }
 .cu-page .cu-grid thead th:not(.cu-official-holiday) .cu-day-date { background: none; padding: 0; margin-top: 1px; }
+.cu-page .cu-grid thead th.cu-official-holiday { padding-block: 5px; }
+.cu-page .cu-grid thead th.cu-official-holiday .cu-public-holiday-heading { flex-direction: row; gap: 4px; max-width: 100%; margin-top: 3px; padding: 0; white-space: nowrap; }
+.cu-page .cu-grid thead th.cu-official-holiday .cu-public-holiday-heading strong { padding: 2px 6px; font-size: 9px; line-height: 1.2; }
+.cu-page .cu-grid thead th.cu-official-holiday .cu-public-holiday-heading b { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; line-height: 1.2; }
 .cu-page .cu-grid .cu-day-date { font-size: 12px !important; font-weight: 500 !important; line-height: 1.35; }
 .cu-page .cu-grid thead th:not(:first-child):not(.cu-day-today):not(.cu-official-holiday) { background: transparent; isolation: isolate; }
 .cu-page .cu-grid thead th:not(:first-child):not(.cu-day-today):not(.cu-official-holiday)::before {
@@ -495,5 +508,7 @@ body.classroom-workspace .home-section:has(> .cu-ref) > header {
   .classroom-design.cu-page.cu-ref{padding:18px 14px 40px}
   .cu-ref .cu-floor-section{grid-template-columns:1fr}
   .cu-ref .cu-floor-heading{border-inline-end:0;border-bottom:1px solid var(--cu-floor-border)}
-  .cu-ref .cu-classroom-search{width:100%}
+  .cu-ref .cu-classroom-selection-head{flex-wrap:wrap}
+  .cu-ref .cu-classroom-selection-head .cm-selection-actions{max-width:100%;margin-inline-start:auto}
+  .cu-ref .cu-classroom-selection-head .cm-selection-actions .cu-classroom-search{width:160px;flex:0 1 160px}
 }

@@ -191,9 +191,18 @@ EMAIL_HOST_PASSWORD = os.environ.get('GSAMS_EMAIL_HOST_PASSWORD') or LOCAL_SETTI
 DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
 CLASSROOM_HOD_EMAIL = os.environ.get('GSAMS_CLASSROOM_HOD_EMAIL', 'ychalaga@gitam.edu')
 CLASSROOM_HOI_EMAIL = os.environ.get('GSAMS_CLASSROOM_HOI_EMAIL', 'chalagallay@gmail.com')
-CLASSROOM_PUBLIC_BASE_URL = os.environ.get(
-    'GSAMS_PUBLIC_BASE_URL',
-    'http://127.0.0.1:8000' if DEBUG else 'https://spaceutilization.gitam.edu',
+if os.environ.get('VERCEL') == '1':
+    vercel_public_host = (
+        os.environ.get('VERCEL_PROJECT_PRODUCTION_URL')
+        or os.environ.get('VERCEL_URL')
+        or 'gsams-yasaswi3.vercel.app'
+    )
+    classroom_default_public_base_url = f'https://{vercel_public_host}'
+else:
+    classroom_default_public_base_url = 'https://spaceutilization.gitam.edu'
+
+CLASSROOM_PUBLIC_BASE_URL = (
+    os.environ.get('GSAMS_PUBLIC_BASE_URL') or classroom_default_public_base_url
 )
 
 

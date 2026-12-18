@@ -2,7 +2,7 @@
 {% load static %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=management-53">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=management-60">
 <link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -96,4 +96,13 @@
     {{ filters|json_script:"cm-filter-values" }}
 </main>
 {% include 'workspace/maintenance_planner.html' %}
+<dialog id="cuTimetableModal" class="cm-maintenance-timetable" aria-label="Weekly timetable">
+    <header class="cm-maintenance-timetable-head">
+        <h2 data-drawer-room>Maintenance Timetable</h2>
+        <button type="button" class="cm-maintenance-timetable-close" data-timetable-close aria-label="Close weekly timetable">&times;</button>
+    </header>
+    <div class="cm-maintenance-timetable-body">
+        <iframe title="Weekly classroom timetable" loading="eager"></iframe>
+    </div>
+</dialog>
 {% endblock %}

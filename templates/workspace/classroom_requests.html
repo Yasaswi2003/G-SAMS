@@ -1,10 +1,10 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'user/css/classroom_requests.css' %}?v=backdrop-3">
+<link rel="stylesheet" href="{% static 'user/css/classroom_requests.css' %}?v=backdrop-5">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-11">
-<link rel="stylesheet" href="{% static 'user/css/booking_management.css' %}?v=management-14">
+<link rel="stylesheet" href="{% static 'user/css/booking_management.css' %}?v=management-15">
 <link rel="stylesheet" href="{% static 'user/css/typography.css' %}">
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -16,7 +16,7 @@
 <section class="bw-card" id="bw-requests-panel"><h2>{% if booking_role == 'TEACHER' %}My Booking Requests{% elif booking_role == 'HOD' %}Department Booking Requests{% elif booking_role == 'HOI' %}Institution-wide Booking Overview{% else %}All Booking Requests{% endif %}</h2>
 <form method="get" class="bw-grid bw-filters">
 {% if filters.status_group %}<input type="hidden" name="status_group" value="{{ filters.status_group }}">{% endif %}
-<label>Search<input name="q" value="{{ filters.q }}" placeholder="Faculty name, employee ID, classroom or building"></label>
+<label>Search<input name="q" value="{{ filters.q }}" placeholder="Employee ID or classroom"></label>
 <label>Campus<select name="campus"><option value="">All campuses</option>{% for campus in campuses %}<option value="{{ campus }}"{% if campus|lower == filters.campus|lower %} selected{% endif %}>{{ campus }}</option>{% endfor %}</select></label>
 <label>Booking date<input type="date" name="date" value="{{ filters.date }}"></label>
 <div class="bw-filter-actions"><button type="submit">Apply Filters</button><a class="bw-clear-button" href="{% url 'classroom_requests' %}">Clear</a></div>

@@ -1633,8 +1633,11 @@ def class_utilization(request):
 
     if timetable_popup:
         back_query = request.GET.copy()
-        for key in ('timetable_popup', 'room', 'booking_id'):
+        maintenance_timetable = bool(request.GET.get('maintenance_focus'))
+        for key in ('timetable_popup', 'room', 'booking_id', 'maintenance_focus'):
             back_query.pop(key, None)
+        if maintenance_timetable:
+            back_query.pop('floor', None)
         selection = {'back_to_classrooms_url': '?' + back_query.urlencode()}
     else:
         usage = {item['key']: item for item in summary['room_usage']} if summary is not None else {}

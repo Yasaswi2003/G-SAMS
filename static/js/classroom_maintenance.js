@@ -2,6 +2,47 @@
   const $ = id => document.getElementById(id);
   const dialog = $('cm-planner');
   if (!dialog) return;
+  const timetableDialog = $('cuTimetableModal');
+  const timetableFrame = timetableDialog?.querySelector('iframe');
+  let timetableTrigger, preparedTimetableUrl='', timetableReady=false, openTimetableWhenReady=false;
+  function popupTimetableUrl(value){
+    const url=new URL(value,location.href);
+    if(!url.searchParams.get('room'))return null;
+    url.searchParams.set('timetable_popup','1');
+    return url;
+  }
+  function prepareTimetable(url,roomCode){
+    if(!timetableDialog||!timetableFrame)return false;
+    timetableDialog.querySelector('[data-drawer-room]').textContent='Room '+roomCode;
+    timetableFrame.title='Weekly Timetable · Room '+roomCode;
+    if(preparedTimetableUrl!==url.href){
+      preparedTimetableUrl=url.href;
+      timetableReady=false;
+      timetableFrame.src=url.href;
+    }
+    return timetableReady;
+  }
+  function clearTimetableFrame(){
+    openTimetableWhenReady=false;
+    timetableReady=false;
+    preparedTimetableUrl='';
+    timetableFrame?.removeAttribute('src');
+  }
+  timetableDialog?.querySelector('[data-timetable-close]')?.addEventListener('click', () => timetableDialog.close());
+  timetableFrame?.addEventListener('load', () => {
+    if (!timetableFrame.hasAttribute('src') || timetableFrame.contentDocument?.URL === 'about:blank') return;
+    timetableFrame.contentDocument?.querySelector('.cu-popup-page')?.classList.add('cu-embedded-timetable','cu-maintenance-timetable-embedded');
+    timetableReady=true;
+    if(openTimetableWhenReady&&timetableDialog&&!timetableDialog.open){
+      openTimetableWhenReady=false;
+      timetableDialog.showModal();
+    }
+  });
+  timetableDialog?.addEventListener('close', () => {
+    clearTimetableFrame();
+    if (timetableTrigger?.isConnected) timetableTrigger.focus({preventScroll:true});
+    timetableTrigger = undefined;
+  });
   const form = $('cm-form'), fields = form.elements;
   const records = JSON.parse($('cm-records')?.textContent || '{}');
   const roomOptions = JSON.parse($('cm-room-options')?.textContent || '[]');
@@ -1019,9 +1060,12 @@
         const message=canAcknowledge?'This maintenance overlaps existing classes or approved bookings. Their reservations will stay in place.':review.blocking?'Resolve other overlapping classes or approved bookings before submitting.':'The listed bookings will retain their current status.';
         content.append(node('p',message),expandable('View affected classes and bookings ('+review.affected.length+')',affectedTable(review.affected)));
       }
-      if(canAcknowledge){
-        const label=node('label');label.className='cm-overlap-acknowledgement';
-        label.append(acknowledgement,document.createTextNode('I acknowledge the overlaps and want to submit this maintenance.'));
+      if(canAcknowledge||!record){
+        const label=node('label');label.className='cm-maintenance-acknowledgement';
+        const acknowledgementText=canAcknowledge
+          ?'I acknowledge the listed overlaps and confirm this maintenance can proceed.'
+          :'I acknowledge that the selected classrooms will be unavailable during this maintenance period.';
+        label.append(acknowledgement,document.createTextNode(acknowledgementText));
         content.append(label);
       }
       if(record){
@@ -1044,14 +1088,16 @@
       dialog.close();
       const result=await maintenanceAlert({title:'Confirm Classroom Maintenance',html:content,width:760,returnFocus:false,
         showDenyButton:true,confirmButtonText:'Submit Maintenance',denyButtonText:'Go Back & Edit',
-        focusConfirm:!review.blocking,focusDeny:review.blocking,
+        focusConfirm:false,focusDeny:review.blocking,
         didOpen:()=>{
-          if(!review.blocking)return;
           const button=Swal.getConfirmButton();button.disabled=true;
-          if(canAcknowledge)acknowledgement.addEventListener('change',()=>{button.disabled=!acknowledgement.checked;});
+          acknowledgement.addEventListener('change',()=>{
+            button.disabled=!acknowledgement.checked||(review.blocking&&!canAcknowledge);
+          });
+          acknowledgement.focus();
         },
         confirmButtonColor:'#007367',
-        preConfirm:()=>!review.blocking||(canAcknowledge&&acknowledgement.checked),
+        preConfirm:()=>acknowledgement.checked&&(!review.blocking||canAcknowledge),
       });
       if(result.isConfirmed){
         const saved=await runMaintenance(()=>send(dialog.dataset.scheduleUrl,{
@@ -1129,6 +1175,8 @@
   });
   for(const button of document.querySelectorAll('[data-cm-view]'))button.addEventListener('click',()=>{
     const record=records[button.dataset.cmView],content=node('div');
+    const timetableUrl=record.timetable_url?popupTimetableUrl(record.timetable_url):null;
+    if(timetableUrl)prepareTimetable(timetableUrl,timetableUrl.searchParams.get('room').split('|').at(-1));
     content.append(rows([['Status',record.status],['Campus / Building',record.campus+' / '+record.building_name],
       ['Floor',record.scope==='building'?'All floors':record.floor_labels.join(', ')||'Not recorded'],
       ...(record.scope==='room'?[['Classrooms',record.room_codes.join(', ')]]:[]),
@@ -1170,12 +1218,23 @@
           const link=node('a','View in Timetable');
           link.href=record.timetable_url;
           link.className='cm-view-timetable';
+          link.addEventListener('click',event=>{
+            if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+            const url=popupTimetableUrl(link.href);
+            if(!url||!timetableDialog||!timetableFrame)return;
+            event.preventDefault();
+            timetableTrigger=link;
+            if(prepareTimetable(url,url.searchParams.get('room').split('|').at(-1))){
+              if(!timetableDialog.open)timetableDialog.showModal();
+            }else openTimetableWhenReady=true;
+          });
           popup.querySelector('.swal2-actions').prepend(link);
         }
         const heading=popup.querySelector('.swal2-title');
         heading.tabIndex=-1;
         heading.focus({preventScroll:true});
-      }});
+      },
+      willClose:()=>{if(!timetableDialog?.open)clearTimetableFrame();}});
   });
   async function finishMaintenance(button, rooms) {
     const action=button.dataset.cmFinish,label={complete:'End',cancel:'Cancel',undo:'Undo'}[action];

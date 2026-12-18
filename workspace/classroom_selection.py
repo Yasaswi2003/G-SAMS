@@ -175,7 +175,10 @@ def selection_context(request, rooms, schedules, filters, today, *, partially_bo
             'floor_cards':floor_cards,'back_to_floors_url':link(floor='',room=''),
             'floor_undo_records':floor_undo_records,
             'classroom_cards':cards,'selected_classroom':selected,
-            'back_to_classrooms_url':link(room='',booking_id=None),
+            'back_to_classrooms_url':link(
+                room='', booking_id=None,
+                **({'floor': ''} if request.GET.get('maintenance_focus') else {}),
+            ),
             'selection_step':step,
             'maintenance_date':maintenance_date,
             'availability_timestamp':now.strftime('%d %b %Y, %H:%M')}
