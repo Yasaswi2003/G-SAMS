@@ -1168,13 +1168,6 @@
                                         {% endif %}
                                     </td>
                                 </tr>
-                                {% empty %}
-                                <tr>
-                                    <td colspan="10" style="text-align:center;padding:40px;color:#7a9e96">
-                                        <i class="bx bx-door-open" style="font-size:36px;display:block;margin-bottom:8px;opacity:.35"></i>
-                                        No room data available
-                                    </td>
-                                </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
@@ -1244,6 +1237,7 @@ $(document).ready(function () {
             }
         ],
         pageLength: 10,
+        language: { emptyTable: 'No room data available' },
     });
     $('#overlay').fadeOut();
 });

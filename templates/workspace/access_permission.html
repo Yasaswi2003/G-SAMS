@@ -168,10 +168,6 @@ label { font-size:12px; font-weight:600; color:#4d6f6a; margin-bottom:4px; }
             <td>{{ p.created_at|date:"d M Y, H:i"|default:"—" }}</td>
             <td>{{ p.createdby.first_name|default:"—" }}</td>
         </tr>
-        {% empty %}
-        <tr>
-            <td colspan="9" style="text-align:center;color:#b0c4c0;padding:20px;">No permissions found.</td>
-        </tr>
         {% endfor %}
     </tbody>
 </table>
@@ -254,7 +250,10 @@ $(document).ready(function () {
     });
 
     /* ── DataTable ── */
-    $('#permTable').DataTable({ dom: 'Bfrtip', buttons: ['excel'], pageLength: 10 });
+    $('#permTable').DataTable({
+        dom: 'Bfrtip', buttons: ['excel'], pageLength: 10,
+        language: { emptyTable: 'No permissions found.' }
+    });
 
     $('#overlay').fadeOut();
 });
