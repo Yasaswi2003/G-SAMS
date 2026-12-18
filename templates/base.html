@@ -15,12 +15,7 @@
     <meta name="theme-color" content="#007367" />
     <meta name="author" content="GITAM" />
     <meta name="copyright" content="GITAM" />
-    <!-- favicon -->
-    <link
-      rel="shortcut icon"
-      href="https://cdn.gitam.edu/images/favicon/favicon.ico"
-      type="image/x-icon"
-    />
+    <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}" />
 
     <!-- Bootstrap -->
     <link
@@ -496,13 +491,7 @@
                     /-->
 
                     <button type="button" id="profileToggle" aria-label="Profile and switch role" aria-controls="subMenu" aria-expanded="false">
-                    <img
-                      src="https://gstaff.gitam.edu/img1.aspx?empid={{request.user.username}}"
-                      alt=""
-                      class="profile"
-                      onerror="this.hidden=true; this.nextElementSibling.hidden=false;"
-                    />
-                    <span class="profile-fallback" hidden aria-hidden="true"><i class="bx bx-user-circle"></i></span>
+                    <span class="profile-fallback" aria-hidden="true"><i class="bx bx-user-circle"></i></span>
                     </button>
                   </div>
                   <div class="sub-menu-wrap" id="subMenu">
