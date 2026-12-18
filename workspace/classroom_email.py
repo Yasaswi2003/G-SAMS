@@ -11,6 +11,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 
 from usermanagement.models import EmployeeMaster, User, UserGroups
+from GSAMS.database import app_database_transaction
 from .booking_workflow import role
 from .models import ClassroomEmailDelivery
 
@@ -39,7 +40,8 @@ def faculty_departments(faculty_ids):
 
 
 def deliver(delivery_id, html_message=None):
-    delivery = ClassroomEmailDelivery.objects.get(pk=delivery_id)
+    with app_database_transaction():
+        delivery = ClassroomEmailDelivery.objects.get(pk=delivery_id)
     error = ''
     try:
         if not settings.EMAIL_HOST_USER or not settings.EMAIL_HOST_PASSWORD:
@@ -52,9 +54,10 @@ def deliver(delivery_id, html_message=None):
         error = f'{type(exc).__name__}: {exc}'[:500]
         logger.error('Classroom email delivery %s failed: %s', delivery_id, error)
         sent = 0
-    ClassroomEmailDelivery.objects.filter(pk=delivery_id).update(
-        status='sent' if sent else 'failed', attempted_at=timezone.now(), last_error='' if sent else error,
-    )
+    with app_database_transaction():
+        ClassroomEmailDelivery.objects.filter(pk=delivery_id).update(
+            status='sent' if sent else 'failed', attempted_at=timezone.now(), last_error='' if sent else error,
+        )
 
 
 class ClassroomEmailThread(threading.Thread):
@@ -72,9 +75,10 @@ class ClassroomEmailThread(threading.Thread):
         except Exception as exc:
             error = f'{type(exc).__name__}: {exc}'[:500]
             logger.exception('Classroom email thread %s crashed', self.delivery_id)
-            ClassroomEmailDelivery.objects.filter(pk=self.delivery_id).update(
-                status='failed', attempted_at=timezone.now(), last_error=error,
-            )
+            with app_database_transaction():
+                ClassroomEmailDelivery.objects.filter(pk=self.delivery_id).update(
+                    status='failed', attempted_at=timezone.now(), last_error=error,
+                )
         finally:
             close_old_connections()
 

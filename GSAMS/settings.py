@@ -53,6 +53,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'GSAMS.middleware.VercelDatabaseSchemaMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -125,8 +126,9 @@ if os.getenv('VERCEL') == '1':
     database_url = os.getenv('DATABASE_URL')
     if not database_url:
         raise ImproperlyConfigured('Set DATABASE_URL on Vercel.')
+    use_direct_database = os.getenv('GSAMS_USE_DIRECT_DATABASE') == '1'
     database_urls = {
-        'default': os.getenv('DATABASE_URL_UNPOOLED') or database_url,
+        'default': (os.getenv('DATABASE_URL_UNPOOLED') or database_url) if use_direct_database else database_url,
         'GITAM': os.getenv('GSAMS_GITAM_DATABASE_URL') or database_url,
     }
     for alias, url in database_urls.items():
@@ -134,7 +136,8 @@ if os.getenv('VERCEL') == '1':
         if database['ENGINE'] != 'django.db.backends.postgresql':
             raise ImproperlyConfigured(f'The {alias} database must use PostgreSQL on Vercel.')
         DATABASES[alias] = database
-    DATABASES['default']['OPTIONS']['options'] = '-c search_path=gsams_app'
+    if use_direct_database:
+        DATABASES['default']['OPTIONS']['options'] = '-c search_path=gsams_app,public'
 
 
 

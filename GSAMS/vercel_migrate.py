@@ -10,6 +10,7 @@ from django.db import connection
 def main():
     if os.getenv('VERCEL') != '1' or os.getenv('VERCEL_ENV') != 'production':
         return
+    os.environ['GSAMS_USE_DIRECT_DATABASE'] = '1'
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'GSAMS.settings')
     django.setup()
     with connection.cursor() as cursor:
