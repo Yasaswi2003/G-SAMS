@@ -116,7 +116,7 @@
 {{ rooms|json_script:'bw-rooms' }}
 {{ revision_token|json_script:'bw-revision-token' }}
 </main>
-<script src="{% static 'js/classroom_booking.js' %}?v=revision-14"></script><script src="{% static 'js/booking_live.js' %}?v=4"></script>
+<script src="{% static 'js/classroom_booking.js' %}?v=revision-14"></script><script src="{% static 'js/booking_live.js' %}?v=5"></script>
 <script>
 (() => {
 const rooms = JSON.parse(document.getElementById('bw-rooms').textContent);
