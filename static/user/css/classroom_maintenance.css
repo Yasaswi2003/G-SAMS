@@ -4,6 +4,11 @@
 .cm-dialog{position:fixed;inset:0;margin:auto;width:min(630px,calc(100vw - 28px));height:fit-content;max-width:none;max-height:90dvh;padding:0;border:1px solid #d5e8e0;border-radius:12px;background:#fff;color:#193f39;overflow:hidden}
 .cm-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
 .cm-dialog > .cm-dialog-head{justify-content:center}
+.cm-planner-head{display:grid;grid-template-columns:30px minmax(0,1fr) 30px;align-items:center}
+.cm-planner-head h2{grid-column:2;justify-self:center;text-align:center}
+.cm-planner-head #cm-edit-close{grid-column:3;justify-self:end;display:grid;place-items:center;flex:none;width:30px;height:30px;margin:0;padding:0;border:1px solid #cfe2d9;border-radius:6px;background:#fff;color:#356256;font-size:20px;line-height:1;cursor:pointer}
+.cm-planner-head #cm-edit-close:hover{background:#edf6f1}
+.cm-planner-head #cm-edit-close:focus-visible{outline:2px solid #007367;outline-offset:2px}
 html:has(.cm-dialog[open]){overflow:hidden}
 .swal2-container.cm-alert-layer{z-index:1000010!important}
 .swal2-popup.cm-alert-popup{max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain}

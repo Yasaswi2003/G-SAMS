@@ -220,14 +220,6 @@
 }
 .rt-transfer-details .rt-room-fields [data-rt-headcount] { margin: 0; }
 #rt-source-capacity-warning { margin: 6px 0 0; color: #b91c1c; font-size: 12px; }
-.rt-destination-form button.rt-capacity-edit {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-top: 5px;
-    padding: 3px 7px;
-    font-size: 12px;
-}
 .rt-destination-form textarea[name="remarks"] { min-height: 60px; resize: vertical; }
 .rt-source-table button.rt-inline-edit {
     display: grid;

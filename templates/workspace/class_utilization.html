@@ -2,7 +2,7 @@
 {% load static %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'user/css/class_utilization.css' %}">
-<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-46">
+<link rel="stylesheet" href="{% static 'user/css/classroom_maintenance.css' %}?v=selection-47">
 <link rel="stylesheet" href="{% static 'user/css/classroom_design.css' %}">
 <link rel="stylesheet" href="{% static 'user/css/booking_conflict.css' %}?v=revision-15">
 <link rel="stylesheet" href="{% static 'user/css/classroom_weekly.css' %}?v=weekly-52">
@@ -281,7 +281,7 @@
 {{ booking_room_catalog_json|json_script:"cuBookingRoomCatalog" }}
 {% if not maintenance_picker and not revision_popup and not transfer_history_view %}{% if maintenance_operator %}
     {% include 'workspace/running_transfer_selection.html' %}
-    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=92"></script>
+    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=93"></script>
 {% endif %}{% endif %}
 
 <script src="{% static 'js/classroom_booking.js' %}?v=revision-16"></script>

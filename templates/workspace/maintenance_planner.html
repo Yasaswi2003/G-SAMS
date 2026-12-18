@@ -4,7 +4,7 @@
         data-schedule-url="{% url 'schedule_classroom_maintenance' %}"
         data-transfer-url="{% url 'class_utilization' %}"
         data-reason-url="{% url 'classroom_maintenance_reason' %}">
-    <header class="cm-dialog-head"><h2 id="cm-title">Maintenance Details</h2><button type="button" id="cm-edit-close" aria-label="Close Edit Maintenance" hidden>×</button></header>
+    <header class="cm-dialog-head cm-planner-head"><h2 id="cm-title">Maintenance Details</h2><button type="button" id="cm-edit-close" aria-label="Close Maintenance dialog">&times;</button></header>
     <form id="cm-form">
         {% csrf_token %}
         <div class="cm-form-body">
@@ -85,7 +85,6 @@
         <p id="cm-save-status" role="status" hidden></p>
         <div class="cm-selection-actions cm-form-actions">
             <button type="button" data-cm-back>Back</button>
-            <button type="button" data-cm-close>Cancel</button>
             <button type="button" id="cm-back-to-edit" hidden>Back to Edit</button>
             <button type="button" id="cm-confirm-edit" class="cm-primary" hidden>Confirm Save</button>
             <button type="submit" class="cm-primary" id="cm-submit">Review &amp; Submit</button>
@@ -93,4 +92,4 @@
         </footer>
     </form>
 </dialog>
-<script defer src="{% static 'js/classroom_maintenance.js' %}?v=selection-56"></script>
+<script defer src="{% static 'js/classroom_maintenance.js' %}?v=selection-57"></script>

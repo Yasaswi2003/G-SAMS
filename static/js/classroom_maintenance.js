@@ -541,7 +541,7 @@
     form.reset();error();
     const record=options.record;
     dialog.classList.toggle('cm-dialog-edit',Boolean(record));
-    $('cm-edit-close').hidden=!record;
+    $('cm-edit-close').hidden=false;
     $('cm-submit').textContent=record?'Save Changes':'Review & Submit';
     $('cm-classroom-summary').hidden=!record;
     $('cm-details-heading').hidden=!record;
@@ -620,7 +620,6 @@
   dialog.querySelector('[data-cm-back]').addEventListener('click',()=>dialog.close());
   function cancelDetails(){if(saving)return;dialog.close();onCancel?.();}
   $('cm-edit-close').addEventListener('click',cancelDetails);
-  dialog.querySelector('[data-cm-close]').addEventListener('click',cancelDetails);
   dialog.addEventListener('cancel',event=>{event.preventDefault();cancelDetails();});
 
   function bindSelection(region) {
@@ -930,7 +929,7 @@
     status.textContent=message;
     status.hidden=!message;
     form.setAttribute('aria-busy',String(active));
-    for(const button of [$('cm-submit'),$('cm-save-extension'),$('cm-back-to-edit'),$('cm-edit-close'),dialog.querySelector('[data-cm-close]')]){
+    for(const button of [$('cm-submit'),$('cm-save-extension'),$('cm-back-to-edit'),$('cm-edit-close')]){
       button.disabled=active;
     }
     $('cm-confirm-edit').disabled=active||Boolean(editReview?.blocking&&!editReview.acknowledgement.checked);

@@ -837,21 +837,6 @@
     const headcountGroup = dialog.querySelector('[data-rt-headcount-group]');
     const headcountLabel = headcountGroup.querySelector('[data-rt-headcount]');
     const capacityWarning = headcountGroup.querySelector('#rt-source-capacity-warning');
-    const capacityEdit = headcountGroup.querySelector('[data-rt-capacity-edit]');
-    capacityEdit.addEventListener('click', () => {
-        if (saving || editingPeriod || roomFields.disabled) return;
-        const room = field('room');
-        const missing = ['building', 'floor'].map(field).find(select => !select.value && !select.disabled);
-        if (missing) {
-            missing.focus();
-        } else if (room.disabled) {
-            dialog.querySelector('[data-rt-room-filter-status]').scrollIntoView({block: 'nearest'});
-        } else {
-            room.focus();
-            try { room.showPicker?.(); }
-            catch { /* The focused picker can still be opened manually. */ }
-        }
-    });
 
     function availableFloors(result) {
         const count = result.needs_count ? field('student_count').valueAsNumber || 0 : 0;
@@ -1019,11 +1004,6 @@
         });
         report(insufficient.size && !sufficient ? `Original room capacity warning. ${[...insufficient].join(' ')}` : '',
             capacityWarning);
-        capacityEdit.hidden = !insufficient.size || sufficient;
-        if (!capacityEdit.hidden) {
-            const needed = Math.max(...periods.map(period => headcount(period) || 0));
-            capacityEdit.querySelector('span').textContent = `Choose a room with at least ${needed} seats`;
-        }
         headcountGroup.hidden = headcountLabel.hidden && capacityWarning.hidden;
     }
 
