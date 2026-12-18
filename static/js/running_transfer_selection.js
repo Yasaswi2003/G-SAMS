@@ -655,12 +655,6 @@
             }
             renderTimeCell(row.insertCell(), period);
         }
-        for (let index = periods.length; index < sourcePageSize; index++) {
-            const row = sourceRows.insertRow();
-            row.className = 'rt-source-placeholder';
-            row.setAttribute('aria-hidden', 'true');
-            row.insertCell().colSpan = 5;
-        }
         sourcePages.hidden = pageCount < 2;
         sourceCurrentPage.textContent = sourcePage + 1;
         sourcePageTotal.textContent = pageCount;

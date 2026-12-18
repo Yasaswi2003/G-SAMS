@@ -133,7 +133,7 @@
     --rt-schedule-row-height: 72px;
     --rt-schedule-header-height: 44px;
 }
-.rt-source-table:not(:has(.rt-inline-time-editor)) {
+.rt-source-table:not(:has(.rt-inline-time-editor)):has(tbody tr:nth-child(3)) {
     block-size: calc(3 * var(--rt-schedule-row-height) + var(--rt-schedule-header-height) + 1px);
 }
 .rt-source-table .cm-table { width: 100%; table-layout: fixed; line-height: 18px; }
@@ -146,8 +146,6 @@
 .rt-source-table th { background: #ebf5f0; }
 .rt-source-table td { vertical-align: top; }
 .rt-source-table .cm-table :is(th, td) { border: 1px solid #c8dbd4; padding: 6px; }
-.rt-source-table .rt-source-placeholder { visibility: hidden; }
-.rt-source-table .cm-table .rt-source-placeholder td { border-color: transparent; }
 .rt-transfer-details .rt-source-table :is(.rt-source-label, .rt-source-time) {
     font-family: var(--font-primary, "Inter", "Segoe UI", Arial, sans-serif) !important;
     font-size: var(--font-size-label, 12px);

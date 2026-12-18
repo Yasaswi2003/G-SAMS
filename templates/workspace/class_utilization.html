@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="{% static 'user/css/class_utilization_reference.css' %}?v=ref-81">
-{% if maintenance_operator %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=84">{% endif %}
+{% if maintenance_operator %}<link rel="stylesheet" href="{% static 'user/css/running_transfer_selection.css' %}?v=85">{% endif %}
 {% if not timetable_layout or timetable_layout == 'base.html' %}<link rel="stylesheet" href="{% static 'user/css/typography.css' %}">{% endif %}
 {% endblock %}
 {% block late_typography %}{% endblock %}
@@ -281,7 +281,7 @@
 {{ booking_room_catalog_json|json_script:"cuBookingRoomCatalog" }}
 {% if not maintenance_picker and not revision_popup and not transfer_history_view %}{% if maintenance_operator %}
     {% include 'workspace/running_transfer_selection.html' %}
-    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=91"></script>
+    <script defer src="{% static 'js/running_transfer_selection.js' %}?v=92"></script>
 {% endif %}{% endif %}
 
 <script src="{% static 'js/classroom_booking.js' %}?v=revision-16"></script>
