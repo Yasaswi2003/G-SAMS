@@ -764,7 +764,7 @@ class BookingWorkflowTests(TestCase):
         self.assertEqual(booking.history.filter(action='Changes Requested').count(),1)
 
     def test_live_updates_are_scoped_and_change_after_decision(self):
-        b=self.booking();self.login('TEACHER')
+        b=self.booking();self.login('HOD')
         first=self.client.get(reverse('booking_updates')).json()['version']
         self.act('HOD',b,'approve');self.login('TEACHER')
         second=self.client.get(reverse('booking_updates')).json()['version']

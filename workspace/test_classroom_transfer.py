@@ -150,14 +150,22 @@ class ClassroomTransferTests(TransactionTestCase):
             self.assertContains(response, 'data-subject-code="CS101"', count=1)
             if room_key == transfer.original_room_key:
                 self.assertContains(response, 'cu-transfer-out')
-                cell = next(cell for row in response.context['grid_rows'] if row['start_time'] == '10:00'
-                            for cell in row['cells'] if cell['day'] == 'Monday')
+                timetable_row = next(row for row in response.context['grid_rows']
+                                     if row['start_time'] == '10:00' and row['end_time'] == '11:00')
+                cell = next(cell for cell in timetable_row['cells'] if cell['day'] == 'Monday')
                 self.assertTrue(cell['free_rooms'])
                 self.assertEqual(len(cell['transfer_out']), 1)
-                self.assertNotIn('cu-slot-available', re.search(
-                    r'<tr>\s*<th scope="row"[^>]*>.*?10:00.*?</th>(.*?)</tr>',
-                    response.content.decode(), re.S,
-                ).group(1).split('</td>')[0])
+                row_pattern = (
+                    r'<tr>\s*<th scope="row"[^>]*>(?:(?!</th>).)*?'
+                    rf'<span class="cu-time-hr">{re.escape(timetable_row["start_time"])}</span>\s*'
+                    r'<span class="cu-time-sep">to</span>\s*'
+                    rf'<span class="cu-time-hr">{re.escape(timetable_row["end_time"])}</span>.*?'
+                    r'</th>(.*?)</tr>'
+                )
+                row_markup = re.search(row_pattern, response.content.decode(), re.S)
+                self.assertIsNotNone(row_markup, 'Could not locate the exact timetable row.')
+                original_cell_markup = row_markup.group(1).split('</td>', 1)[0]
+                self.assertNotIn('cu-slot-available', original_cell_markup)
             else:
                 self.assertContains(response, 'data-status="Transferred"')
                 self.assertNotContains(response, 'cu-transfer-out')

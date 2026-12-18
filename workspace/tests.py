@@ -2,7 +2,7 @@ import json
 from datetime import date, time
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase
@@ -20,7 +20,7 @@ from .class_utilization import (
     review_classroom_booking,
     classroom_requests,
 )
-from .models import ClassroomBooking
+from .models import ClassroomBooking, ClassroomTransfer
 
 
 class ClassUtilizationMasterDataTests(SimpleTestCase):
@@ -191,13 +191,18 @@ class ClassUtilizationMasterDataTests(SimpleTestCase):
         query.filter.return_value = query
         query.values.return_value = query
         query.iterator.side_effect = lambda **kwargs: iter(records)
-        with patch.object(TimeTableMaster.objects, 'using', return_value=query), \
+        with patch('workspace.class_utilization.transaction.atomic', return_value=nullcontext()) as database_transaction, \
+             patch.object(TimeTableMaster.objects, 'using', return_value=query), \
              patch('workspace.class_utilization._resolve_room', wraps=_resolve_room) as resolve:
             full = _load_timetable('2026-2027#ODD', by_key, aliases)
             self.assertEqual(resolve.call_count, 2)
             resolve.reset_mock()
             compact = _load_timetable('2026-2027#ODD', by_key, aliases, occupancy_only=True)
             self.assertEqual(resolve.call_count, 2)
+        self.assertEqual(
+            [call.kwargs for call in database_transaction.call_args_list],
+            [{'using': 'GITAM'}, {'using': 'GITAM'}],
+        )
         fields = ('room_key', 'weekday', 'start_minutes', 'end_minutes', 'dept_code')
         project = lambda row: tuple(row[field] for field in fields)
         self.assertEqual({project(row) for row in full if row['room_master_match']},
@@ -277,14 +282,17 @@ class ClassroomBookingTests(SimpleTestCase):
         request = RequestFactory().get("/workspace/class_utilization", {"campus": "VSP", "building": "VSP|ICT"})
         request.user = self.teacher
 
-        bookings = Mock()
+        bookings = MagicMock()
         bookings.select_related.return_value = bookings
         bookings.prefetch_related.return_value = bookings
-        bookings.filter.return_value.exclude.return_value = []
+        bookings.filter.return_value.exclude.return_value = MagicMock()
         with patch("workspace.booking_workflow.visible", return_value=bookings), \
-                patch.object(ClassroomBooking.objects, "filter", return_value=Mock(only=Mock(return_value=[]), values=Mock(return_value=[]))), \
+                patch.object(ClassroomBooking.objects, "filter", return_value=MagicMock(only=Mock(return_value=[]), values=Mock(return_value=[]))), \
                 patch.object(ClassroomBooking.objects, "select_related", return_value=Mock(filter=Mock(return_value=Mock(filter=Mock(return_value=Mock(exclude=Mock(return_value=[]))))))), \
                 patch("workspace.classroom_maintenance.window_map", return_value={}), \
+                patch("workspace.holidays.closures_on", return_value=[]), \
+                patch("workspace.room_transfer_history.active_booked_transfers", return_value={}), \
+                patch.object(ClassroomTransfer.objects, "active", return_value=Mock(filter=Mock(return_value=Mock(exclude=Mock(return_value=[]))))), \
                 patch("workspace.class_utilization.render", return_value=HttpResponse()) as render_page:
             response = class_utilization(request)
 
@@ -312,14 +320,17 @@ class ClassroomBookingTests(SimpleTestCase):
         })
         request.user = self.teacher
 
-        bookings = Mock()
+        bookings = MagicMock()
         bookings.select_related.return_value = bookings
         bookings.prefetch_related.return_value = bookings
-        bookings.filter.return_value.exclude.return_value = []
+        bookings.filter.return_value.exclude.return_value = MagicMock()
         with patch("workspace.booking_workflow.visible", return_value=bookings), \
-                patch.object(ClassroomBooking.objects, "filter", return_value=Mock(only=Mock(return_value=[]), values=Mock(return_value=[]))), \
+                patch.object(ClassroomBooking.objects, "filter", return_value=MagicMock(only=Mock(return_value=[]), values=Mock(return_value=[]))), \
                 patch.object(ClassroomBooking.objects, "select_related", return_value=Mock(filter=Mock(return_value=Mock(filter=Mock(return_value=Mock(exclude=Mock(return_value=[]))))))), \
                 patch("workspace.classroom_maintenance.window_map", return_value={}), \
+                patch("workspace.holidays.closures_on", return_value=[]), \
+                patch("workspace.room_transfer_history.active_booked_transfers", return_value={}), \
+                patch.object(ClassroomTransfer.objects, "active", return_value=Mock(filter=Mock(return_value=Mock(exclude=Mock(return_value=[]))))), \
                 patch("workspace.class_utilization.render", return_value=HttpResponse()) as render_page:
             response = class_utilization(request)
 

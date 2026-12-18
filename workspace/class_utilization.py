@@ -1,5 +1,6 @@
 import csv
 import json
+import logging
 import re
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
@@ -29,6 +30,7 @@ DAY_LABELS = {day.upper(): day for day in DAYS}
 TIME_START_DEFAULT = 8
 TIME_END_DEFAULT = 16   # 4 PM – default view cap
 TIME_END_AFTER_HOURS = 22  # extended cap when user opts in
+logger = logging.getLogger(__name__)
 
 
 def _normalise(value):
@@ -365,6 +367,12 @@ def active_timetable_rows(semester):
     )
 
 
+def _iter_timetable_rows(queryset, chunk_size=2000):
+    """Keep PostgreSQL server-side cursors pinned to one pooled connection."""
+    with transaction.atomic(using=GITAM_DATABASE):
+        yield from queryset.iterator(chunk_size=chunk_size)
+
+
 def exact_transfer_key(row):
     return sha256(f"{row['occurrence_key']}:{row['id']}".encode()).hexdigest()
 
@@ -527,7 +535,7 @@ def _load_timetable(semester, room_by_key, aliases, teacher_email_map=None, *, r
             "dept_code", "college_code", "campus_code", "empid", "empname", "room_number",
             "building_name",
         )
-    rows = rows.values(*fields).iterator(chunk_size=2000)
+    rows = _iter_timetable_rows(rows.values(*fields), chunk_size=2000)
 
     teacher_email_map = teacher_email_map or {}
     schedules = []
@@ -848,12 +856,14 @@ def class_utilization(request):
     try:
         semesters = _load_semester_choices()
     except (DatabaseError, KeyError, TypeError, ValueError):
+        logger.exception("Failed to load semester choices from the GITAM database.")
         semesters = []
         data_errors.append("The timetable master could not be loaded from the GITAM database.")
 
     try:
         rooms, room_by_key, room_aliases = _load_room_catalog()
     except (DatabaseError, KeyError, TypeError, ValueError):
+        logger.exception("Failed to load the room catalog from the GITAM database.")
         rooms, room_by_key, room_aliases = [], {}, {}
         data_errors.append("The room master could not be loaded from the GITAM database.")
 
@@ -1011,6 +1021,10 @@ def class_utilization(request):
                 **timetable_scope
             )
         except (DatabaseError, KeyError, TypeError, ValueError):
+            logger.exception(
+                "Failed to load timetable rows for term %s from the GITAM database.",
+                filters["selected_semester"],
+            )
             data_errors.append("The selected timetable term could not be loaded.")
 
     schedules = [row for row in schedules if row.get('room_key') in room_by_key]
