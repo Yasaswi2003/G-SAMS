@@ -446,16 +446,13 @@ class BookingWorkflowTests(TestCase):
             self.login(r)
             self.assertRedirects(self.client.get('/dashboard'), reverse('classroom_requests'), fetch_redirect_response=False)
 
-    def test_admin_subject_defaults_render_and_save_on_booking(self):
+    def test_admin_subject_fields_are_blank_and_save_on_booking(self):
         teacher=self.users['ADMIN']
-        teacher.teaching_subject_code='CSEN8052'
-        teacher.teaching_subject_name='Advance Computer Networks'
-        teacher.save()
         self.login('ADMIN')
         response=self.client.get(reverse('class_utilization'),{'campus':'VSP','building':'VSP|ICT'})
-        self.assertContains(response,"subjectCode:'CSEN8052'")
-        self.assertContains(response,"subjectName:'Advance Computer Networks'")
-        response=self.submit('ADMIN', subject_code=teacher.teaching_subject_code,subject_name=teacher.teaching_subject_name)
+        self.assertNotContains(response,"subjectCode:")
+        self.assertNotContains(response,"subjectName:")
+        response=self.submit('ADMIN', subject_code='CSEN8052',subject_name='Advance Computer Networks')
         self.assertEqual(response.status_code,201)
         booking=Booking.objects.get(pk=response.json()['booking_id'])
         self.assertEqual(booking.subject_code,'CSEN8052')

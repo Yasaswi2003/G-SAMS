@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<body style="margin:0;padding:24px;background:#eef4f3;font-family:Arial,sans-serif;color:#263238;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;margin:auto;background:#ffffff;border:1px solid #dbe8e5;border-radius:10px;overflow:hidden;">
+    <tr>
+      <td style="padding:18px 24px;background:#007367;color:#ffffff;">
+        <div style="font-size:18px;font-weight:700;">G-Seat Allocation System</div>
+        <div style="font-size:13px;margin-top:4px;opacity:.9;">Classroom Booking Notification</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;">
+        {% if action == "Submitted" or action == "Resubmitted" %}
+        <p style="margin-top:0;">Dear Hospitality Team,</p>
+        <p>A {{ action|lower }} classroom booking request has been submitted by the HOD and requires your review.</p>
+        {% elif action == "Approved" or action == "Confirmed" %}
+        <p style="margin-top:0;">Dear {{ hod_name }},</p>
+        <p>Your classroom booking request has been approved by Hospitality.</p>
+        {% elif action == "Changes Requested" %}
+        <p style="margin-top:0;">Dear {{ hod_name }} and {{ hoi_name }},</p>
+        <p>Hospitality has reviewed the classroom booking request and requested changes.</p>
+        {% elif action == "Rejected" %}
+        <p style="margin-top:0;">Dear {{ hod_name }},</p>
+        <p>Your classroom booking request has been rejected by Hospitality.</p>
+        {% elif action == "Withdrawn" %}
+        <p style="margin-top:0;">Dear {{ hod_name }},</p>
+        <p>Your classroom booking request has been withdrawn by Hospitality.</p>
+        {% endif %}
+        <p style="font-weight:600;color:#263238;">{{ booking_summary }}</p>
+        <p style="color:#607d78;">The complete classroom and timing details are also available in the attached Excel sheet. You can download or open it for a convenient view of the booking information.</p>
+
+        <h3 style="margin:18px 0 8px;color:#007367;font-size:15px;">Requested By</h3>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="7" style="border-collapse:collapse;border:1px solid #e2ebe9;">
+          <tr><td width="38%" style="background:#f6f9f8;"><strong>HOD Name</strong></td><td>{{ hod_name }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Employee ID</strong></td><td>{{ employee_id }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Department</strong></td><td>{{ department }}</td></tr>
+        </table>
+
+        <h3 style="margin:18px 0 8px;color:#007367;font-size:15px;">Classroom Details</h3>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="7" style="border-collapse:collapse;border:1px solid #e2ebe9;">
+          <tr><td width="38%" style="background:#f6f9f8;"><strong>Campus</strong></td><td>{{ campus|default:"Not recorded" }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Building Name</strong></td><td>{{ booking.building_name|default:"Not recorded" }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Floor Number</strong></td><td>{{ floor }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Room Number</strong></td><td>{{ booking.room_code|default:"Not recorded" }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Room Capacity</strong></td><td>{{ capacity }}</td></tr>
+        </table>
+
+        <h3 style="margin:18px 0 8px;color:#007367;font-size:15px;">Booking Schedule</h3>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="7" style="border-collapse:collapse;border:1px solid #e2ebe9;">
+          <tr><td width="38%" style="background:#f6f9f8;"><strong>Booking Date</strong></td><td>{{ booking.booking_date }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Starting Time</strong></td><td>{{ booking.from_time }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Ending Time</strong></td><td>{{ booking.to_time }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Duration</strong></td><td>{{ booking.duration_hours }} hour(s)</td></tr>
+        </table>
+
+        <h3 style="margin:18px 0 8px;color:#007367;font-size:15px;">Subject &amp; Reason</h3>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="7" style="border-collapse:collapse;border:1px solid #e2ebe9;">
+          <tr><td width="38%" style="background:#f6f9f8;"><strong>Subject Code</strong></td><td>{{ subject_code|default:"Not provided" }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Subject Name</strong></td><td>{{ subject_name|default:"Not provided" }}</td></tr>
+          <tr><td style="background:#f6f9f8;"><strong>Reason for Booking</strong></td><td>{{ booking.purpose|default:"Not provided" }}</td></tr>
+          {% if remarks %}
+          <tr><td style="background:#f6f9f8;"><strong>Hospitality Remarks</strong></td><td>{{ remarks|linebreaksbr }}</td></tr>
+          {% endif %}
+        </table>
+
+        <p style="margin-top:22px;text-align:center;">
+          <a href="{{ report_url }}" style="display:inline-block;padding:11px 18px;margin-right:8px;background:#007367;color:#ffffff;text-decoration:none;border-radius:5px;font-weight:700;">Download Excel</a>
+          <a href="{{ request_url }}" style="display:inline-block;padding:11px 18px;background:#007367;color:#ffffff;text-decoration:none;border-radius:5px;font-weight:700;">View Booking Request</a>
+        </p>
+        <p style="margin-bottom:0;color:#607d78;">Regards,<br><strong>G-Seat Allocation System</strong><br>GITAM</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

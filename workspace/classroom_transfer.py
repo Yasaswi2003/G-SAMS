@@ -31,7 +31,7 @@ def transfer_access(view):
     @wraps(view)
     def guarded(request, *args, **kwargs):
         if role(request.user) not in (*CLASSROOM_OPERATOR_ROLES, 'CAMPUS_ADMIN'):
-            return HttpResponseForbidden('Room transfers require DOI or Admin access.')
+            return HttpResponseForbidden('Room transfers require HOSPITALITY or Admin access.')
         return view(request, *args, **kwargs)
     return guarded
 
@@ -39,11 +39,11 @@ def transfer_access(view):
 def user_scope_room(user, room):
     from .booking_workflow import campus_key, role
     active_role = role(user)
-    if active_role != 'DOI' and (not user.campus or campus_key(room.get('campus')) != campus_key(user.campus)):
+    if active_role != 'HOSPITALITY' and (not user.campus or campus_key(room.get('campus')) != campus_key(user.campus)):
         return False
     if active_role in ('ADMIN', 'CAMPUS_ADMIN'):
         return True
-    if active_role == 'DOI':
+    if active_role == 'HOSPITALITY':
         return True
     return False
 

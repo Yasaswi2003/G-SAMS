@@ -13,11 +13,16 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 from pathlib import Path
 import json
 import os
+from dotenv import load_dotenv
 
 from cryptography.fernet import Fernet
 from django.core.management.utils import get_random_secret_key
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+load_dotenv(BASE_DIR / '.env', override=True)
+
 local_settings_path = BASE_DIR / '.gsams-local.json'
 LOCAL_SETTINGS = json.loads(local_settings_path.read_text(encoding='utf-8')) if local_settings_path.is_file() else {}
 LEGACY_DECRYPT_KEY = os.environ.get('GSAMS_LEGACY_DECRYPT_KEY', LOCAL_SETTINGS.get('LEGACY_DECRYPT_KEY', ''))
@@ -184,15 +189,21 @@ USE_TZ = False
 
 # Gmail SMTP. Configure GSAMS_EMAIL_HOST_USER and GSAMS_EMAIL_HOST_PASSWORD
 # in the process environment; the password should be a Google App Password.
-EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_PORT = 587
-EMAIL_USE_TLS = True
-EMAIL_USE_SSL = False
-EMAIL_HOST_USER = os.environ.get('GSAMS_EMAIL_HOST_USER', 'yasaswichalagalla@gmail.com')
-EMAIL_HOST_PASSWORD = os.environ.get('GSAMS_EMAIL_HOST_PASSWORD') or LOCAL_SETTINGS.get('EMAIL_HOST_PASSWORD', 'cfao ilkv wicn lyen')
-DEFAULT_FROM_EMAIL = EMAIL_HOST_USER
-CLASSROOM_HOD_EMAIL = os.environ.get('GSAMS_CLASSROOM_HOD_EMAIL', 'ychalaga@gitam.edu')
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").lower() == "true"
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "False").lower() == "true"
+
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
+
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL",
+    EMAIL_HOST_USER
+)
+CLASSROOM_HOD_EMAIL = os.environ.get('GSAMS_CLASSROOM_HOD_EMAIL', 'nithindaniel1234567@gmail.com')
 CLASSROOM_HOI_EMAIL = os.environ.get('GSAMS_CLASSROOM_HOI_EMAIL', 'chalagallay@gmail.com')
 if os.environ.get('VERCEL') == '1':
     vercel_public_host = (
@@ -202,7 +213,10 @@ if os.environ.get('VERCEL') == '1':
     )
     classroom_default_public_base_url = f'https://{vercel_public_host}'
 else:
-    classroom_default_public_base_url = 'https://spaceutilization.gitam.edu'
+    classroom_default_public_base_url = os.environ.get(
+        'GSAMS_LOCAL_PUBLIC_BASE_URL',
+        'http://127.0.0.1:8000',
+    )
 
 CLASSROOM_PUBLIC_BASE_URL = (
     os.environ.get('GSAMS_PUBLIC_BASE_URL') or classroom_default_public_base_url

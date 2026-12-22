@@ -10,6 +10,9 @@ def get_group_data(user_id):
     user_roles=UserGroups.objects.filter(user_id=user_id, is_block=False).values('group__name','role','is_active','group_id').order_by('-is_active')
     for i in user_roles:
         i['enc_group_id']=encrypt(i['group_id'])
+        if i['role'] == 'DOI' or i['group__name'] == 'DOI':
+            i['role'] = 'HOSPITALITY'
+            i['group__name'] = 'HOSPITALITY'
     return user_roles
 
 @register.filter(name='has_group')

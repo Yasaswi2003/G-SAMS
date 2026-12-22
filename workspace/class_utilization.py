@@ -913,8 +913,8 @@ def class_utilization(request):
     selected_maintenance = None
     maintenance_focus = request.GET.get('maintenance_focus')
     if maintenance_focus:
-        if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI', 'HOD'):
-            return HttpResponseForbidden('Maintenance details require DOI, HOI or Admin access.')
+        if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOI', 'HOD'):
+            return HttpResponseForbidden('Maintenance details require HOSPITALITY, HOI or Admin access.')
         if not maintenance_focus.isascii() or not maintenance_focus.isdecimal() or len(maintenance_focus) > 18:
             raise Http404('Maintenance schedule not found.')
         from .models import ClassroomMaintenance
@@ -997,7 +997,7 @@ def class_utilization(request):
     revision_popup = revision_context is not None and request.GET.get('revision_popup') == '1'
     maintenance_picker = request.GET.get('maintenance_picker') == '1'
     if maintenance_picker and not classroom_operator:
-        return HttpResponseForbidden('Classroom maintenance requires DOI or Admin access.')
+        return HttpResponseForbidden('Classroom maintenance requires HOSPITALITY or Admin access.')
     timetable_popup = not revision_popup and (maintenance_picker or request.GET.get('timetable_popup') == '1' and bool(filters['selected_room_key']))
     transfer_history_view = bool(timetable_popup and not maintenance_picker and preview_periods
                                  and request.GET.get('transfer_history') == '1')
@@ -1099,7 +1099,7 @@ def class_utilization(request):
             )
     elif transfer_picker_requested and classroom_operator:
         transfer_picker_error = 'Room transfer selection could not start. Select a room and try again.'
-    is_reviewer = booking_role == 'DOI'
+    is_reviewer = booking_role == 'HOSPITALITY'
     pending_requests_count = visible(request.user, booking_role).filter(
         booking_source='hod_request', status='pending',
     ).count() if is_reviewer else 0
@@ -1115,7 +1115,7 @@ def class_utilization(request):
             booking_scope = visible(request.user, booking_role)
             if classroom_operator and (transfer_picker or transfer_booking_preview):
                 booking_scope = ClassroomBooking.objects.filter(status='confirmed')
-            elif booking_role == 'DOI' and transferred_bookings:
+            elif booking_role == 'HOSPITALITY' and transferred_bookings:
                 booking_scope = booking_scope | ClassroomBooking.objects.filter(
                     pk__in=transferred_bookings, campus_code__iexact=request.user.campus, status='confirmed',
                 )
@@ -1126,7 +1126,7 @@ def class_utilization(request):
                     pk__in=focus_booking_ids, is_active=True, status='confirmed',
                 )
             original_scope = booking_scope
-            if booking_role == 'DOI' and request.user.campus:
+            if booking_role == 'HOSPITALITY' and request.user.campus:
                 from .running_transfer import campus_code
                 origin_ids = [pk for pk, (_, period) in original_bookings.items()
                               if campus_code(period['from_room'].split('|')[0]) == campus_code(request.user.campus)]
@@ -1803,7 +1803,7 @@ def class_utilization(request):
         "can_book": not maintenance_picker and not transfer_history_view and not transfer_destination and (
             revision_context is not None or (
                 can_request_booking(request.user, booking_role)
-                and booking_role in ("DOI", "ADMIN", "CAMPUS_ADMIN", "HOD")
+                and booking_role in ("HOSPITALITY", "ADMIN", "CAMPUS_ADMIN", "HOD")
             )
         ),
         "is_reviewer": is_reviewer,

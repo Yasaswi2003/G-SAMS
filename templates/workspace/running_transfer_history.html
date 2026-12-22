@@ -22,7 +22,7 @@
             <label>Through date<input type="date" name="end" value="{{ filters.end }}"></label>
             <label>Role<select name="role"><option value="">All roles</option>
                 <option value="ADMIN"{% if filters.role == 'ADMIN' %} selected{% endif %}>Admin</option>
-                <option value="DOI"{% if filters.role == 'DOI' %} selected{% endif %}>DOI</option>
+                <option value="HOSPITALITY"{% if filters.role == 'HOSPITALITY' %} selected{% endif %}>HOSPITALITY</option>
             </select></label>
             <div class="cm-filter-actions">
                 <button class="cm-primary" type="submit">Filter transfers</button>

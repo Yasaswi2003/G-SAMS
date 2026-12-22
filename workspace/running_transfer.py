@@ -1396,9 +1396,9 @@ def selected_transfer(request, params, catalog, campus, now):
 def running_transfer(request):
     try:
         user_role = role(request.user)
-        campus = campus_code(request.user.campus) if user_role in ('DOI', 'ADMIN', 'CAMPUS_ADMIN') else None
+        campus = campus_code(request.user.campus) if user_role in ('HOSPITALITY', 'ADMIN', 'CAMPUS_ADMIN') else None
         if campus == '':
-            return JsonResponse({'error': 'Your DOI account needs an assigned campus to transfer classes.'}, status=403)
+            return JsonResponse({'error': 'Your HOSPITALITY account needs an assigned campus to transfer classes.'}, status=403)
         if request.GET.get('selection') == '1':
             params = json.loads(request.body) if request.method == 'POST' else request.GET
             if not isinstance(params, (dict, QueryDict)):

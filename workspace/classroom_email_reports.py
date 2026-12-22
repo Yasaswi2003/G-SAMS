@@ -23,7 +23,13 @@ HEADERS = (
     'Subject Code', 'Class Timings',
 )
 MAINTENANCE_HEADERS = (
-    'Campus', 'Building', 'Floor', 'Date', 'Timing', 'Reasons', 'Till Date', 'DOI Name',
+    'Campus', 'Building', 'Floor', 'Date', 'Timing', 'Reasons', 'Till Date', 'HOSPITALITY Name',
+)
+BOOKING_HEADERS = (
+    'Campus', 'Building', 'Floor', 'Room Number', 'Booking Date',
+    'Starting Time', 'Ending Time', 'Duration', 'Faculty Name',
+    'Employee ID', 'Department', 'Subject Name', 'Subject Code',
+    'Purpose', 'Status',
 )
 
 
@@ -51,7 +57,7 @@ def _report_rows(kind, periods, maintenance_info):
         rows = []
         reasons = ', '.join(maintenance_info.get('reasons', []))
         till_date = maintenance_info.get('till_date', '')
-        doi_name = maintenance_info.get('doi_name', '')
+        hospitality_name = maintenance_info.get('hospitality_name', '')
         windows = maintenance_info.get('windows', [])
         for room_key in maintenance_info.get('rooms', []):
             room = _room_details(room_key, rooms)
@@ -60,12 +66,12 @@ def _report_rows(kind, periods, maintenance_info):
                     rows.append([
                         room['campus'], room['building'], room['floor'], window.get('date', ''),
                         f"{window.get('start', '')} - {window.get('end', '')}",
-                        reasons, till_date, doi_name,
+                        reasons, till_date, hospitality_name,
                     ])
             else:
                 rows.append([
                     room['campus'], room['building'], room['floor'], maintenance_info.get('from_date', ''),
-                    maintenance_info.get('timing', ''), reasons, till_date, doi_name,
+                    maintenance_info.get('timing', ''), reasons, till_date, hospitality_name,
                 ])
         return rows
 
@@ -106,6 +112,54 @@ def create_report_link(kind, periods, *, maintenance_info=None):
     url_token = base64.urlsafe_b64encode(signed_id.encode('ascii')).decode('ascii').rstrip('=')
     return settings.CLASSROOM_PUBLIC_BASE_URL.rstrip('/') + reverse(
         'classroom_email_report', kwargs={'token': url_token},
+    )
+
+
+def booking_report_row(booking, floor='', status=''):
+    booking_date = booking.booking_date
+    date_text = booking_date.isoformat() if hasattr(booking_date, 'isoformat') else str(booking_date or '')
+    from_time = booking.from_time
+    start_text = from_time.strftime('%I:%M %p') if hasattr(from_time, 'strftime') else str(from_time or '')
+    to_time = booking.to_time
+    end_text = to_time.strftime('%I:%M %p') if hasattr(to_time, 'strftime') else str(to_time or '')
+    return [
+        booking.campus_code or booking.requester_campus or '',
+        booking.building_name or '',
+        floor or '',
+        booking.room_code or '',
+        date_text,
+        start_text,
+        end_text,
+        f'{booking.duration_hours} hour(s)',
+        booking.teacher_name or booking.booked_by.get_full_name() or booking.booked_by.username,
+        booking.teacher_id or booking.booked_by.emp_id or booking.booked_by.username,
+        booking.requester_department or booking.booked_by.dept_code or '',
+        booking.subject_name or booking.title or '',
+        booking.subject_code or '',
+        booking.purpose or '',
+        status or booking.status,
+    ]
+
+
+def create_booking_report_link(booking, floor='', status=''):
+    payload = {
+        'kind': 'booking',
+        'headers': list(BOOKING_HEADERS),
+        'rows': [booking_report_row(booking, floor=floor, status=status)],
+    }
+    report = ClassroomEmailReport.objects.create(notification_type='booking', payload=payload)
+    signed_id = signing.TimestampSigner(salt=REPORT_SALT).sign(str(report.pk))
+    url_token = base64.urlsafe_b64encode(signed_id.encode('ascii')).decode('ascii').rstrip('=')
+    return settings.CLASSROOM_PUBLIC_BASE_URL.rstrip('/') + reverse(
+        'classroom_email_report', kwargs={'token': url_token},
+    )
+
+
+def booking_workbook(booking, floor='', status=''):
+    return _workbook(
+        [booking_report_row(booking, floor=floor, status=status)],
+        headers=BOOKING_HEADERS,
+        sheet_name='Booking Details',
     )
 
 
@@ -163,8 +217,16 @@ def download(request, token):
         raise Http404('This classroom report link is invalid or has expired.')
     payload = report.payload
     kind = payload.get('kind')
-    if kind not in ('transfer', 'transfer_withdrawal', 'maintenance') or not isinstance(payload.get('rows'), list):
+    if kind not in ('booking', 'transfer', 'transfer_withdrawal', 'maintenance') or not isinstance(payload.get('rows'), list):
         raise Http404('This classroom report is unavailable.')
+    if kind == 'booking':
+        response = HttpResponse(
+            _workbook(payload['rows'], BOOKING_HEADERS, 'Booking Details'),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        response['Content-Disposition'] = 'attachment; filename="classroom-booking-details.xlsx"'
+        response['Cache-Control'] = 'private, no-store'
+        return response
     response = HttpResponse(
         _workbook(
             payload['rows'], payload.get('headers', list(MAINTENANCE_HEADERS if kind == 'maintenance' else HEADERS)),

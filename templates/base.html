@@ -409,7 +409,7 @@
                         <li><a class="link_name" href="/workspace/class_utilization">Class Utilization</a></li>
                     </ul>
                 </li>
-                {% if request.user|has_groups:"DOI,HOD,HOI" %}
+                {% if request.user|has_groups:"HOSPITALITY,HOD,HOI" %}
                 <li>
                     <a href="/workspace/classroom_requests">
                         <i class="bx bx-task"></i>
@@ -420,7 +420,7 @@
                     </ul>
                 </li>
                 {% endif %}
-                {% if request.user|has_groups:"DOI" %}
+                {% if request.user|has_groups:"HOSPITALITY" %}
                 <li>
                     <a href="{% url 'classroom_maintenance' %}" {% if page_name == 'classroom_maintenance' %}aria-current="page"{% endif %}>
                         <i class="bx bx-wrench"></i>

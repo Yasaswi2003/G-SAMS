@@ -97,7 +97,7 @@
         <p data-transfer-status role="status"></p>
         </div>
         <footer>
-            <span class="rt-by">Transferred by: {% if booking_role == 'DOI' %}DOI{% else %}Admin{% endif %} &middot; {{ request.user.get_full_name|default:request.user.username }}</span>
+            <span class="rt-by">Transferred by: {% if booking_role == 'HOSPITALITY' %}HOSPITALITY{% else %}Admin{% endif %} &middot; {{ request.user.get_full_name|default:request.user.username }}</span>
             <button type="button" data-transfer-back hidden>Back</button>
             <button type="button" data-transfer-close>Cancel</button>
             <button type="button" data-transfer-next disabled>Continue</button>

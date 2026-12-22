@@ -103,7 +103,26 @@ dialog.bw-row-menu[open] button.bw-menu-danger:hover{background:#fff1f1}
     background: #fff;
 }
 #bw-view-dialog .bw-view-header h2 { margin: 0; }
-#bw-view-close { flex-shrink: 0; }
+#bw-view-close {
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid #c9d8d3;
+    border-radius: 50%;
+    background: #fff;
+    color: #1f3430;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+}
+#bw-view-close:hover { background: #f1f5f3; border-color: #83958f; }
+#bw-view-close:focus-visible { outline: 2px solid #111; outline-offset: 2px; }
+.bw-focused-row {
+    outline: 2px solid #111;
+    outline-offset: -2px;
+    background: #fffbe8;
+}
 @media(max-width:600px){.classroom-design.bw #bw-view-dialog[open]{width:calc(100vw - 24px);max-height:calc(100dvh - 24px);padding:18px}.classroom-design.bw #bw-view-dialog .bw-detail-grid{grid-template-columns:1fr}}
 @media(min-width:901px){.classroom-design.bw .bw-table th,.classroom-design.bw .bw-table td{padding-left:8px;padding-right:8px}.classroom-design.bw .bw-table td.bw-classroom{white-space:nowrap}}
 @media(max-width:900px){

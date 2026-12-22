@@ -53,7 +53,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.addCleanup(request_clock.stop)
         ClassroomBookingLock.objects.get_or_create(pk=1)
         self.admin = self.make_user('ADMIN')
-        self.doi = self.make_user('DOI')
+        self.hospitality = self.make_user('HOSPITALITY')
         self.faculty = self.make_user('STAFF')
         self.term = cu.get_current_semester(self.day)
         for pk, campus, building, code, status in (
@@ -117,7 +117,7 @@ class ClassroomTransferTests(TransactionTestCase):
         }, content_type='application/json')
 
     def test_transfer_moves_only_one_occurrence_and_releases_the_original_room(self):
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         self.assertContains(self.client.get(reverse('scheduled_classroom_transfer')), 'Transfer History')
         subject, token = self.select_occurrence()
         details = self.client.get(reverse('classroom_transfer_occurrence'), {'class': token}).json()
@@ -132,7 +132,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertEqual(self.submit(token).status_code, 400)
         transfer = ClassroomTransfer.objects.get()
         self.assertEqual((transfer.class_date, transfer.from_time, transfer.to_time), (self.day, time(10), time(11)))
-        self.assertEqual(transfer.transferred_by, self.doi)
+        self.assertEqual(transfer.transferred_by, self.hospitality)
         self.assertContains(self.client.get(reverse('scheduled_classroom_transfer')), 'Maintenance')
         self.assertEqual(TimeTableMaster.objects.using('GITAM').get(pk=1).room_number, '101')
         timetable = self.timetable(self.day, subject=subject).json()['timetable']
@@ -190,7 +190,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertFalse(cell['free_rooms'])
 
     def test_selection_flows_and_atomic_destination_recheck(self):
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         endpoint = reverse('running_classroom_transfer') + '?selection=1'
         RoomMaster.objects.using('GITAM').filter(pk__in=(2, 3, 4, 5)).update(capacity=60)
         TimeTableMaster.objects.using('GITAM').filter(pk=3).update(from_time=time(11), to_time=time(12))
@@ -323,7 +323,7 @@ class ClassroomTransferTests(TransactionTestCase):
         group.refresh_from_db()
         self.assertEqual(booking.room_key, 'VSP|ICT|101')
         self.assertEqual(group.status, 'cancelled')
-        self.assertEqual(ClassroomTransfer.objects.filter(withdrawn_by=self.doi).count(), 2)
+        self.assertEqual(ClassroomTransfer.objects.filter(withdrawn_by=self.hospitality).count(), 2)
         self.assertFalse(ClassroomTransfer.objects.active().exists())
 
     def test_individual_withdrawal_restores_shared_period_without_changing_other_dates(self):
@@ -351,7 +351,7 @@ class ClassroomTransferTests(TransactionTestCase):
         chosen_ids = {row['id']: cu.exact_transfer_key(row) for row in base_rows}
         picks = [{'room': source, 'key': f'{day}:{chosen_ids[pk]}'}
                  for day, pk in ((self.day, 4), (self.day, 1), (self.day, 5), (next_week, 1))]
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         endpoint = reverse('running_classroom_transfer') + '?selection=1'
         with patch('workspace.running_transfer.local_now', return_value=now):
             response = self.client.post(endpoint, {
@@ -384,7 +384,7 @@ class ClassroomTransferTests(TransactionTestCase):
         with patch('workspace.room_transfer_history.local_now', return_value=now):
             popup = self.client.get(detail)
             for label in ('Networks', self.faculty.emp_id, 'A, B', 'Room 101', 'Room 201',
-                          'Exam scheduling', 'Shared lecture', self.doi.email, 'Withdraw Transfer'):
+                          'Exam scheduling', 'Shared lecture', self.hospitality.email, 'Withdraw Transfer'):
                 self.assertContains(popup, label)
             self.assertContains(popup, 'Affected dates')
             self.assertContains(popup, '10 Feb 2031 &ndash; 17 Feb 2031')
@@ -424,7 +424,7 @@ class ClassroomTransferTests(TransactionTestCase):
             self.client.force_login(self.faculty)
             self.assertNotContains(self.client.get(detail), 'Withdraw Transfer')
             self.assertEqual(self.client.post(withdraw).status_code, 403)
-            self.client.force_login(self.doi)
+            self.client.force_login(self.hospitality)
             response = self.client.post(withdraw)
             self.assertEqual(response.status_code, 200, response.content)
             self.assertEqual(self.client.post(withdraw).status_code, 400)
@@ -433,7 +433,7 @@ class ClassroomTransferTests(TransactionTestCase):
             self.assertContains(history, 'data-status="partly-active"')
             self.assertContains(history, 'Withdraw all 3 periods')
         transfer.refresh_from_db()
-        self.assertEqual(transfer.withdrawn_by, self.doi)
+        self.assertEqual(transfer.withdrawn_by, self.hospitality)
         self.assertEqual(group.occurrences.count(), 4)
         self.assertEqual(group.occurrences.active().count(), 3)
         self.assertEqual({row['id'] for row in visible_rows(source, self.day)}, {1, 3})
@@ -450,7 +450,7 @@ class ClassroomTransferTests(TransactionTestCase):
     def test_transfer_and_withdrawal_update_building_tiles_drawer_and_weekly_totals(self):
         from .booking_analytics import build_analytics
 
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         source, destination = 'VSP|ICT|101', 'VSP|LIB|201'
         RoomMaster.objects.using('GITAM').filter(pk=2).update(capacity=60)
         now = datetime.combine(self.day, time(8))
@@ -507,7 +507,7 @@ class ClassroomTransferTests(TransactionTestCase):
                 room_number='101', building_name='ICT', empid=faculty, empname=faculty, section=section,
                 subject_name='Networks', subject_code='CS101', sem_flag=self.term, status_flag='A',
             )
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         url = reverse('running_classroom_transfer') + '?selection=1'
 
         def post(action, **params):
@@ -539,7 +539,7 @@ class ClassroomTransferTests(TransactionTestCase):
                                     for slot in day['slots'] for entry in slot['entries'])
                                 for day in schedule['days']))
             result = post('save', selected=selected, room=destination, reason='Faculty request', student_count=30)
-        self.assertEqual((result['period_count'], result['date_count'], result['actor_role']), (3, 3, 'DOI'))
+        self.assertEqual((result['period_count'], result['date_count'], result['actor_role']), (3, 3, 'HOSPITALITY'))
         self.assertEqual(list(ClassroomTransfer.objects.active().order_by('class_date')
                               .values_list('student_count', flat=True)), [30, 30, 30])
 
@@ -555,7 +555,7 @@ class ClassroomTransferTests(TransactionTestCase):
             room_key=first_room, semester_flag=self.term, booking_date=later,
             from_time=time(10), to_time=time(11), status='confirmed', title='Later conflict',
         )
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         url = reverse('running_classroom_transfer') + '?selection=1'
 
         def transfer(action, **data):
@@ -639,7 +639,7 @@ class ClassroomTransferTests(TransactionTestCase):
             saved = transfer('save', destinations=assignments, reason=payload['reason'], **individual)
             self.assertEqual(saved.status_code, 200, saved.content)
             self.assertEqual(saved.json()['destination_count'], 2)
-            self.assertEqual(saved.json()['actor_role'], 'DOI')
+            self.assertEqual(saved.json()['actor_role'], 'HOSPITALITY')
         moves = ClassroomTransfer.objects.active().order_by('class_date')
         self.assertEqual(list(moves.values_list('class_date', 'original_room_key', 'destination_room_key')), [
             (self.day, source, first_room), (later, source, second_room),
@@ -688,7 +688,7 @@ class ClassroomTransferTests(TransactionTestCase):
             room_key=destination, semester_flag=self.term, booking_date=next_monday,
             from_time=time(10), to_time=time(11), status='confirmed', title='Later conflict',
         )
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
 
         def submit(action, **values):
             return self.client.post(endpoint, {
@@ -760,7 +760,7 @@ class ClassroomTransferTests(TransactionTestCase):
             second_key: {'date': (next_monday + timedelta(days=8)).isoformat(), 'start': '09:00', 'end': '09:50'},
         }
         now = datetime.combine(self.day, time(8))
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         endpoint = reverse('running_classroom_transfer') + '?selection=1'
 
         def submit(action, **extra):
@@ -1034,7 +1034,7 @@ class ClassroomTransferTests(TransactionTestCase):
     def test_maintenance_transfer_discovers_current_future_and_approved_periods(self):
         hod, hoi = self.make_user('HOD'), self.make_user('HOI')
         User.objects.filter(pk__in=(self.faculty.pk, hod.pk)).update(dept_code='CSE')
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         source, library, alternate = 'VSP|ICT|101', 'VSP|LIB|201', 'VSP|LIB|203'
         now = datetime.combine(self.day, time(10, 15))
         tomorrow = self.day + timedelta(days=1)
@@ -1054,7 +1054,7 @@ class ClassroomTransferTests(TransactionTestCase):
             subject_name='Future course', subject_code='CS202', sem_flag=self.term, status_flag='A',
         )
         booking = ClassroomBooking.objects.create(
-            booked_by=self.doi, campus_code='VSP', building_name='ICT', room_code='101', room_key=source,
+            booked_by=self.hospitality, campus_code='VSP', building_name='ICT', room_code='101', room_key=source,
             semester_flag=self.term, booking_date=self.day, from_time=time(11), to_time=time(12),
             status='hod_approved', title='Approved booking',
         )
@@ -1164,7 +1164,7 @@ class ClassroomTransferTests(TransactionTestCase):
             self.assertFalse(maintenance_blocks(library, tomorrow, time(10), time(11)))
             finish = reverse('finish_classroom_maintenance', args=[record.pk])
             self.assertEqual(self.client.post(finish, {'action': 'complete'}, content_type='application/json').status_code, 403)
-            self.client.force_login(self.doi)
+            self.client.force_login(self.hospitality)
             self.assertEqual(self.client.post(finish, {'action': 'complete'}, content_type='application/json').status_code, 200)
             self.assertFalse(maintenance_blocks(source, tomorrow, time(10), time(11)))
 
@@ -1436,7 +1436,7 @@ class ClassroomTransferTests(TransactionTestCase):
         )
         key = f'{self.day}:booking-{booking.pk}'
         now = datetime.combine(self.day, time(8))
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         url = reverse('running_classroom_transfer') + '?selection=1'
         with patch('workspace.running_transfer.local_now', return_value=now):
             response = self.client.post(url, {
@@ -1474,7 +1474,7 @@ class ClassroomTransferTests(TransactionTestCase):
             'include_weekends': '1',
         })
         self.assertContains(destination_popup, f'data-transfer-details="{detail}"')
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         history = self.client.get(reverse('room_transfer_history'))
         self.assertContains(history, '13:00–14:30')
         with patch('workspace.room_transfer_history.local_now', return_value=now):
@@ -1550,14 +1550,14 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertIn('Set Maintenance', action)
         self.assertNotIn('Transfer History', action)
         self.assertNotIn('Set Room Transfer', action)
-        for user_role in ('ADMIN', 'DOI'):
+        for user_role in ('ADMIN', 'HOSPITALITY'):
             floor_actions = render_to_string('workspace/classroom_actions.html', {
                 'booking_role': user_role, 'floor_picker': True,
             })
             self.assertIn('Set Room Transfer', floor_actions)
             self.assertNotIn('Transfer History', floor_actions)
 
-        for manager, user_role in ((self.admin, 'ADMIN'), (self.doi, 'DOI')):
+        for manager, user_role in ((self.admin, 'ADMIN'), (self.hospitality, 'HOSPITALITY')):
             with self.subTest(role=user_role), patch('workspace.running_transfer.local_now',
                                                      return_value=datetime.combine(self.day, time(10, 20))):
                 self.client.force_login(manager)
@@ -1641,7 +1641,7 @@ class ClassroomTransferTests(TransactionTestCase):
         timetable.filter(pk=2).update(subject_name='Networks', subject_code='CS101')
         timetable.filter(pk=3).update(subject_name='Algorithms', subject_code='CS405')
         RoomMaster.objects.using('GITAM').filter(pk=2).update(capacity=60)
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(10, 20))):
             for term in ('Faculty Example', self.faculty.emp_id):
                 response = self.client.get(endpoint, {'employee_search': term})
@@ -1674,7 +1674,7 @@ class ClassroomTransferTests(TransactionTestCase):
             subject_name='Algorithms', subject_code='CS405', sem_flag=self.term, status_flag='A',
             section='C',
         )
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(10, 20))):
             source = self.client.get(endpoint, {'room': 'VSP|ICT|101'}).json()['sources'][0]
             response = self.client.get(endpoint, {'source': source['key'], 'destination': 'VSP|LIB|201'})
@@ -1704,7 +1704,7 @@ class ClassroomTransferTests(TransactionTestCase):
         return endpoint, payload, data
 
     def test_two_hour_class_preserves_complete_duration_and_leaves_other_section(self):
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         RoomMaster.objects.using('GITAM').filter(pk=2).update(capacity=60)
         TimeTableMaster.objects.using('GITAM').filter(pk=1).update(to_time=time(12))
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(10, 20))):
@@ -1721,7 +1721,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertEqual((effective[1], effective[3]), ('VSP|LIB|201', 'VSP|ICT|101'))
 
     def test_extended_transfer_reserves_the_gap_without_changing_class_times(self):
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         RoomMaster.objects.using('GITAM').filter(pk=2).update(capacity=60)
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(10, 20))):
             endpoint, data, preview = self.duration_source(
@@ -1748,7 +1748,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertContains(self.client.get(reverse('room_transfer_history')), 'Multiple hours')
 
     def test_day_week_and_custom_range_match_the_selected_class_and_block_conflicts(self):
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         RoomMaster.objects.using('GITAM').filter(pk__in=(2, 4)).update(capacity=60)
         for pk, weekday, begin, finish, code, room, building in (
             (10, 'Monday', time(13), time(14), 'CS101', '101', 'ICT'),
@@ -1835,7 +1835,7 @@ class ClassroomTransferTests(TransactionTestCase):
             room_code='402', floor_code='4', capacity=50, current_status='A',
             room_category='Class Room', is_active=True,
         )
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         with patch('workspace.running_transfer.local_now', return_value=datetime.combine(self.day, time(10, 20))):
             sources = self.client.get(endpoint, {'room': 'VSP|ICT|101'}).json()['sources']
             response = self.client.get(endpoint, {'source': sources[0]['key']})
@@ -1848,7 +1848,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertEqual({(room['building'], room['floor'], room['code']) for room in data['rooms']},
                          {('VSP|LIB', '1', '201'), ('VSP|SCI', '4', '402')})
 
-    def test_running_transfer_lists_only_the_doi_campus(self):
+    def test_running_transfer_lists_only_the_hospitality_campus(self):
         endpoint = reverse('running_classroom_transfer')
         RoomMaster.objects.using('GITAM').create(
             pk=6, campus_code='HYD', building_code='MAIN', building_name='MAIN',
@@ -1865,7 +1865,7 @@ class ClassroomTransferTests(TransactionTestCase):
             sources = self.client.get(endpoint).json()['sources']
             self.assertEqual({row['room'].split('|')[0] for row in sources}, {'VSP', 'HYD', 'BLR'})
             outside = next(row for row in sources if row['room'].startswith('BLR|'))
-            self.client.force_login(self.doi)
+            self.client.force_login(self.hospitality)
             self.assertEqual(self.client.get(endpoint, {'room': outside['room']}).json()['sources'], [])
             self.assertEqual(self.client.get(endpoint, {'source': outside['key']}).status_code, 400)
             response = self.client.post(endpoint, {
@@ -1875,7 +1875,7 @@ class ClassroomTransferTests(TransactionTestCase):
             self.assertEqual(response.status_code, 400)
             self.assertFalse(ClassroomTransfer.objects.exists())
             for campus, code in (('Vizag', 'VSP'), ('Hyderabad', 'HYD'), ('Bengaluru', 'BLR')):
-                User.objects.filter(pk=self.doi.pk).update(campus=campus)
+                User.objects.filter(pk=self.hospitality.pk).update(campus=campus)
                 sources = self.client.get(endpoint).json()['sources']
                 self.assertEqual({row['room'].split('|')[0] for row in sources}, {code})
 
@@ -1885,7 +1885,7 @@ class ClassroomTransferTests(TransactionTestCase):
         TimeTableMaster.objects.using('GITAM').filter(pk=3).update(weekday='Tuesday')
         barrier = Barrier(2)
         clients = [Client(), Client()]
-        for client, manager in zip(clients, (self.admin, self.doi)):
+        for client, manager in zip(clients, (self.admin, self.hospitality)):
             client.force_login(manager)
 
         def attempt(client, source):
@@ -2014,7 +2014,7 @@ class ClassroomTransferTests(TransactionTestCase):
 
         self.client.force_login(self.faculty)
         self.assertEqual(self.client.get(reverse('manage_classroom_transfers')).status_code, 403)
-        self.client.force_login(self.doi)
+        self.client.force_login(self.hospitality)
         manage = self.client.get(reverse('manage_classroom_transfers'), {'status': 'scheduled'})
         self.assertContains(manage, 'Reschedule')
         self.assertEqual(manage.context['transfer_totals']['scheduled'], 1)
@@ -2033,7 +2033,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.assertEqual(record.initiated_by, self.admin)
         self.assertEqual(record.campus, 'BLR')
         self.assertEqual(set(record.occurrences.values_list('destination_room_key', flat=True)), {'BLR|MAIN|101'})
-        self.assertEqual(record.audit[-1]['user_id'], self.doi.pk)
+        self.assertEqual(record.audit[-1]['user_id'], self.hospitality.pk)
         self.assertEqual(len(record.audit[-1]['before']['periods']), 4)
         self.assertEqual(self.request_action('edit', replacement).status_code, 400)
 
@@ -2158,7 +2158,7 @@ class ClassroomTransferTests(TransactionTestCase):
         self.client.force_login(self.admin)
         path = reverse('classroom_transfer_timetable')
         self.assertContains(self.client.get(path, {'empid': 'UNKNOWN'}), 'No faculty record found.', status_code=400)
-        unscheduled = self.client.get(path, {'empid': self.doi.emp_id, 'week': self.day.isoformat()})
+        unscheduled = self.client.get(path, {'empid': self.hospitality.emp_id, 'week': self.day.isoformat()})
         self.assertEqual(unscheduled.json()['subjects'], [])
         self.faculty.is_active = False
         self.faculty.save(update_fields=['is_active'])

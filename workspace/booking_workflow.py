@@ -12,8 +12,8 @@ from django.views.decorators.http import require_GET, require_POST
 from usermanagement.models import UserGroups
 from .models import ClassroomBooking as Booking, ClassroomBookingHistory as History, ClassroomBookingLock
 
-DIRECT_BOOKING_SOURCES = {"ADMIN": "admin_direct", "HOI": "hoi_direct", "HOD": "hod_direct", "DOI": "doi_direct"}
-CLASSROOM_OPERATOR_ROLES = frozenset(('ADMIN', 'CAMPUS_ADMIN', 'DOI'))
+DIRECT_BOOKING_SOURCES = {"ADMIN": "admin_direct", "HOI": "hoi_direct", "HOD": "hod_direct", "HOSPITALITY": "hospitality_direct"}
+CLASSROOM_OPERATOR_ROLES = frozenset(('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY'))
 CAMPUS_ALIASES = {'VIZAG': 'VSP', 'VISAKHAPATNAM': 'VSP', 'HYDERABAD': 'HYD',
                   'BENGALURU': 'BLR', 'BANGALORE': 'BLR'}
 
@@ -24,11 +24,11 @@ def campus_key(value):
 
 
 def can_book_directly(user, active_role):
-    return active_role in ('ADMIN', 'CAMPUS_ADMIN', 'DOI')
+    return active_role in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY')
 
 
 def can_request_booking(user, active_role):
-    return active_role in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD')
+    return active_role in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOD')
 
 
 class BookingConflict(ValueError):
@@ -70,14 +70,14 @@ def visible(user, active_role=None):
     qs = Booking.objects.filter(is_active=True).select_related('booked_by', 'reviewed_by', 'confirmed_by', 'admin_decided_by').prefetch_related('history__performed_by','change_requests__reviewed_by')
     if r in ('ADMIN', 'CAMPUS_ADMIN') and user.campus:
         return qs.filter(campus_code__iexact=user.campus.strip())
-    if r == 'DOI':
+    if r == 'HOSPITALITY':
         if user.campus:
             campus = campus_key(user.campus)
             campus_codes = [campus, *[alias for alias, key in CAMPUS_ALIASES.items() if key == campus]]
             campus_scope = Q()
             for campus_code in campus_codes:
                 campus_scope |= Q(campus_code__iexact=campus_code)
-            # A DOI reviews HOD requests for the assigned campus across departments.
+            # A HOSPITALITY reviews HOD requests for the assigned campus across departments.
             return qs.filter(campus_scope)
         return qs.none()
     if r == 'HOI' and user.campus:
@@ -233,8 +233,8 @@ def book_classroom(request):
         with transaction.atomic():
             lock_bookings()
             direct = can_book_directly(request.user, r)
-            values = slot(request.POST, reserve_pending=True, allowed_campus=None if r == 'DOI' else request.user.campus)
-            if r == 'DOI' and faculty and faculty.get('department_code') and faculty['department_code'].strip().casefold() != (request.user.dept_code or '').strip().casefold():
+            values = slot(request.POST, reserve_pending=True, allowed_campus=None if r == 'HOSPITALITY' else request.user.campus)
+            if r == 'HOSPITALITY' and faculty and faculty.get('department_code') and faculty['department_code'].strip().casefold() != (request.user.dept_code or '').strip().casefold():
                 raise PermissionDenied('Select a faculty member in your department.')
             if faculty and faculty.get('department_code'):
                 department = faculty['department_code']
@@ -282,7 +282,7 @@ def availability(request):
     if not can_request_booking(request.user, r):
         return JsonResponse({'error': 'Permission denied.'}, status=403)
     try:
-        room, day, start, end, _ = slot(request.GET, reserve_pending=False, allowed_campus=None if r == 'DOI' else request.user.campus)
+        room, day, start, end, _ = slot(request.GET, reserve_pending=False, allowed_campus=None if r == 'HOSPITALITY' else request.user.campus)
         return JsonResponse({'available': True, 'capacity': room['capacity'], 'message': 'Available. Availability is checked again on submission and confirmation.'})
     except PermissionDenied as exc:
         return JsonResponse({'error': str(exc)}, status=403)
@@ -319,18 +319,18 @@ def reset_reviews(booking):
 @require_POST
 def review_classroom_booking(request):
     active_role = role(request.user)
-    if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD'):
+    if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOD'):
         return JsonResponse({'error': 'Your role cannot review classroom requests.'}, status=403)
     action = request.POST.get('action', '')
     allowed = {'approve', 'reject', 'request_changes'}
     if active_role in ('ADMIN', 'CAMPUS_ADMIN'):
         allowed.update({'confirm', 'withdraw'})
-    elif active_role == 'DOI':
+    elif active_role == 'HOSPITALITY':
         # The request list's confirmation control also submits "confirm".
-        # DOI may confirm only HOD requests, never DOI/Admin requests.
+        # HOSPITALITY may confirm only HOD requests, never HOSPITALITY/Admin requests.
         allowed.update({'confirm', 'withdraw'})
     elif active_role == 'HOD':
-        allowed.add('withdraw')
+        allowed.update({'edit', 'withdraw'})
     if action not in allowed:
         return JsonResponse({'error': 'This action is not permitted.'}, status=403)
     comment = request.POST.get('comment', '').strip()
@@ -345,28 +345,62 @@ def review_classroom_booking(request):
             booking = visible(request.user, active_role).filter(pk=booking_id).first()
             if booking is None:
                 return JsonResponse({'error': 'Booking not found within your access.'}, status=404)
-            if active_role == 'DOI' and action == 'confirm' and booking.booking_source != 'hod_request':
-                return JsonResponse({'error': 'DOI can confirm HOD classroom requests only.'}, status=403)
+            if active_role == 'HOSPITALITY' and action == 'confirm' and booking.booking_source != 'hod_request':
+                return JsonResponse({'error': 'HOSPITALITY can confirm HOD classroom requests only.'}, status=403)
             revision = request.POST.get('expected_revision')
             if revision and revision != booking.modified_at.isoformat():
                 return JsonResponse({'error': 'This request changed. Refresh the list and try again.'}, status=409)
             if booking.booked_by_id == request.user.pk and action not in ('withdraw',):
                 return JsonResponse({'error': 'You cannot review your own request.'}, status=403)
-            if booking.booking_source in ('doi_request', 'admin_request') and active_role not in ('ADMIN', 'CAMPUS_ADMIN') and action != 'withdraw':
+            if booking.booking_source in ('hospitality_request', 'admin_request') and active_role not in ('ADMIN', 'CAMPUS_ADMIN') and action != 'withdraw':
                 return JsonResponse({'error': 'This booking requires review by an Admin or Campus Admin.'}, status=403)
             if booking.booking_source == 'admin_request' and active_role not in ('ADMIN', 'CAMPUS_ADMIN'):
                 return JsonResponse({'error': 'Only an Admin or Campus Admin can manage this booking request.'}, status=403)
-            if booking.booking_source == 'doi_request' and active_role in ('ADMIN', 'CAMPUS_ADMIN') and booking.booked_by_id == request.user.pk:
-                return JsonResponse({'error': 'Another Admin or Campus Admin must review this DOI booking.'}, status=403)
+            if booking.booking_source == 'hospitality_request' and active_role in ('ADMIN', 'CAMPUS_ADMIN') and booking.booked_by_id == request.user.pk:
+                return JsonResponse({'error': 'Another Admin or Campus Admin must review this HOSPITALITY booking.'}, status=403)
             if booking.booking_source == 'admin_request' and active_role in ('ADMIN', 'CAMPUS_ADMIN') and booking.booked_by_id == request.user.pk:
                 return JsonResponse({'error': 'Another Admin or Campus Admin must review this booking.'}, status=403)
-            if active_role == 'DOI' and booking.booking_source == 'doi_request' and action in ('approve', 'confirm', 'reject', 'request_changes'):
-                return JsonResponse({'error': 'DOI bookings require Admin or Campus Admin review.'}, status=403)
-            if active_role == 'DOI' and booking.booking_source == 'doi_request' and action == 'withdraw' and booking.booked_by_id != request.user.pk:
+            if active_role == 'HOSPITALITY' and booking.booking_source == 'hospitality_request' and action in ('approve', 'confirm', 'reject', 'request_changes'):
+                return JsonResponse({'error': 'HOSPITALITY bookings require Admin or Campus Admin review.'}, status=403)
+            if active_role == 'HOSPITALITY' and booking.booking_source == 'hospitality_request' and action == 'withdraw' and booking.booked_by_id != request.user.pk:
                 return JsonResponse({'error': 'You can only withdraw your own request.'}, status=403)
             now = timezone.now()
             previous = booking.status
-            if action in ('approve', 'confirm'):
+            if action == 'edit':
+                if active_role != 'HOD' or booking.booked_by_id != request.user.pk:
+                    return JsonResponse({'error': 'Only the HOD who submitted this booking can edit it.'}, status=403)
+                if booking.booking_source != 'hod_request' or booking.status != 'changes_requested':
+                    return JsonResponse({'error': 'Only a HOD booking with requested changes can be resubmitted.'}, status=409)
+                purpose = request.POST.get('purpose', '').strip()
+                if not purpose:
+                    return JsonResponse({'error': 'Booking purpose is required.'}, status=400)
+                values = slot(request.POST, booking, reserve_pending=True)
+                apply_slot(booking, values)
+                booking.purpose = purpose
+                booking.details = request.POST.get('details', '').strip()
+                booking.title = request.POST.get('subject_name', '').strip()[:150] or purpose[:150]
+                booking.subject_code = request.POST.get('subject_code', '').strip()[:50]
+                booking.subject_name = request.POST.get('subject_name', '').strip()[:150]
+                booking.status = 'pending'
+                booking.confirmed_by = None
+                booking.confirmed_at = None
+                booking.admin_decided_by = None
+                booking.admin_decided_at = None
+                booking.admin_comment = ''
+                booking.withdrawal_reason = ''
+                booking.withdrawn_by = None
+                booking.withdrawn_at = None
+                booking.reviewed_by = None
+                booking.reviewed_at = None
+                booking.save()
+                history = audit(booking, request.user, active_role, 'Resubmitted', previous, purpose)
+                revision_token = request.POST.get('revision_token', '').strip()
+                if revision_token:
+                    from .booking_revisions import discard_draft
+                    discard_draft(request, revision_token)
+                from .classroom_email import queue_booking_email
+                queue_booking_email(booking, 'Resubmitted', history.pk, purpose)
+            elif action in ('approve', 'confirm'):
                 if previous not in ('pending', 'hod_approved'):
                     return JsonResponse({'error': 'Only pending requests can be approved.'}, status=409)
                 apply_slot(booking, slot({}, booking, reserve_pending=False))
@@ -376,7 +410,7 @@ def review_classroom_booking(request):
             elif action == 'reject':
                 if previous != 'pending':
                     return JsonResponse({'error': 'Only pending requests can be rejected.'}, status=409)
-                booking.status = 'hod_rejected' if active_role == 'HOD' or booking.booking_source == 'hod_request' and active_role == 'DOI' else 'admin_rejected'
+                booking.status = 'hod_rejected' if active_role == 'HOD' or booking.booking_source == 'hod_request' and active_role == 'HOSPITALITY' else 'admin_rejected'
                 event = 'Rejected'
             elif action == 'request_changes':
                 if previous != 'pending':
@@ -391,7 +425,7 @@ def review_classroom_booking(request):
                 booking.withdrawn_by = request.user
                 booking.withdrawn_at = now
                 event = 'Withdrawn'
-            if booking.booking_source == 'hod_request' and (active_role == 'HOD' or active_role == 'DOI'):
+            if booking.booking_source == 'hod_request' and (active_role == 'HOD' or active_role == 'HOSPITALITY'):
                 booking.reviewed_by, booking.reviewed_at, booking.review_comment = request.user, now, comment
             else:
                 booking.admin_decided_by, booking.admin_decided_at, booking.admin_comment = request.user, now, comment
@@ -413,7 +447,7 @@ def review_classroom_booking(request):
 def classroom_requests(request):
     from .class_utilization import _campus_filter_options, _load_room_catalog
     r = role(request.user)
-    if r not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD', 'HOI'):
+    if r not in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOD', 'HOI'):
         raise PermissionDenied
     revision_token = None
     qs = visible(request.user, r).order_by('-created_at')
@@ -461,8 +495,8 @@ def classroom_requests(request):
     rooms, catalog_rooms, error = [], [], ''
     try:
         catalog_rooms = _load_room_catalog()[0]
-        if r in ('TEACHER', 'ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOD'):
-            rooms = (catalog_rooms if r == 'DOI' else
+        if r in ('TEACHER', 'ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOD'):
+            rooms = (catalog_rooms if r == 'HOSPITALITY' else
                      [room for room in catalog_rooms if campus_key(room.get('campus')) == campus_key(request.user.campus)])
     except DatabaseError:
         error = 'Room master is unavailable. Some campus options may be missing.'
@@ -501,7 +535,20 @@ def booking_updates(request):
 @login_required
 @require_GET
 def faculty_edit_data(request):
-    return JsonResponse({'error': 'Faculty booking edits are disabled.'}, status=403)
+    r = role(request.user)
+    booking_id = request.GET.get('booking_id', '')
+    if r != 'HOD' or not booking_id.isdigit():
+        return JsonResponse({'error': 'Only the HOD owner can edit this booking.'}, status=403)
+    booking = Booking.objects.filter(
+        pk=int(booking_id),
+        booked_by=request.user,
+        booking_source='hod_request',
+        status='changes_requested',
+        is_active=True,
+    ).first()
+    if booking is None:
+        return JsonResponse({'error': 'This booking is not available for resubmission.'}, status=404)
+    return JsonResponse(edit_payload(booking))
 
 
 def edit_payload(booking):

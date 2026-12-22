@@ -362,7 +362,7 @@ class ClassroomBooking(models.Model):
         ('admin_rejected', 'Rejected by Admin'),
         ('cancelled', 'Cancelled'),
         ('changes_requested', 'Changes Requested'),
-        ('withdrawn', 'Withdrawn by Faculty'),
+        ('withdrawn', 'Withdrawn'),
     )
 
     campus_code = models.CharField(max_length=20)
@@ -466,13 +466,13 @@ class ClassroomBooking(models.Model):
 
     @property
     def management_status_label(self):
-        if self.booking_source in ('doi_direct', 'admin_direct') and self.status == 'confirmed':
+        if self.booking_source in ('hospitality_direct', 'admin_direct') and self.status == 'confirmed':
             return 'Confirmed'
-        if self.booking_source in ('doi_request', 'admin_request'):
+        if self.booking_source in ('hospitality_request', 'admin_request'):
             return {'pending': 'Pending Campus Admin Approval', 'confirmed': 'Approved',
                     'admin_rejected': 'Rejected'}.get(self.status, self.get_status_display())
         if self.booking_source == 'hod_request':
-            return {'pending': 'Pending DOI Approval', 'confirmed': 'Approved',
+            return {'pending': 'Pending HOSPITALITY Approval', 'confirmed': 'Approved',
                     'hod_rejected': 'Rejected'}.get(self.status, self.get_status_display())
         if self.status == 'pending':
             events = list(self.history.all())
@@ -483,7 +483,7 @@ class ClassroomBooking(models.Model):
 
     @property
     def tracking_status_label(self):
-        if self.status == 'confirmed' and self.booking_source in ('hod_request', 'doi_direct'):
+        if self.status == 'confirmed' and self.booking_source in ('hod_request', 'hospitality_direct'):
             from .classroom_maintenance import local_now
 
             now = local_now()
@@ -718,22 +718,22 @@ class ClassroomBookingHistory(models.Model):
 
     @property
     def previous_status_label(self):
-        if self.booking.booking_source in ('doi_request', 'admin_request') and self.previous_status == 'pending':
+        if self.booking.booking_source in ('hospitality_request', 'admin_request') and self.previous_status == 'pending':
             return 'Pending Campus Admin Approval'
         if self.booking.booking_source == 'hod_request' and self.previous_status == 'pending':
-            return 'Pending DOI Approval'
+            return 'Pending HOSPITALITY Approval'
         return {'confirmed':'Confirmed', 'pending':'Pending Approval'}.get(self.previous_status,
             dict(ClassroomBooking.STATUS_CHOICES).get(self.previous_status, self.previous_status or 'New request'))
 
     @property
     def new_status_label(self):
-        if self.booking.booking_source in ('doi_request', 'admin_request'):
+        if self.booking.booking_source in ('hospitality_request', 'admin_request'):
             return {'pending': 'Pending Campus Admin Approval', 'confirmed': 'Approved',
                     'admin_rejected': 'Rejected'}.get(self.new_status, self.new_status)
         if self.booking.booking_source == 'hod_request':
-            return {'pending': 'Pending DOI Approval', 'confirmed': 'Approved',
+            return {'pending': 'Pending HOSPITALITY Approval', 'confirmed': 'Approved',
                     'hod_rejected': 'Rejected'}.get(self.new_status, self.new_status)
-        if self.booking.booking_source == 'doi_direct' and self.new_status == 'confirmed':
+        if self.booking.booking_source == 'hospitality_direct' and self.new_status == 'confirmed':
             return 'Confirmed'
         return {'confirmed':'Confirmed', 'pending':'Pending Approval'}.get(self.new_status,
             dict(ClassroomBooking.STATUS_CHOICES).get(self.new_status, self.new_status))

@@ -15,15 +15,15 @@ def notify_event(entry):
     booking=entry.booking
     faculty={'Submitted':False,'Edited':False,'Resubmitted':False,'Withdrawn':False,'Amendment Requested':False,'Cancellation Requested':False}.get(entry.action,True)
     roles={
-        'Submitted':('HOD',), 'Edited':('HOD','ADMIN'), 'Resubmitted':('HOD','ADMIN'),
-        'Withdrawn':('HOD','ADMIN'), 'Approved':('ADMIN','HOI'),
-        'Amendment Requested':('ADMIN',), 'Cancellation Requested':('ADMIN',),
+        'Submitted':(), 'Resubmitted':(), 'Edited':(),
+        'Withdrawn':('HOD',), 'Approved':('HOD',),
+        'Rejected':('HOD',), 'Amendment Requested':('ADMIN',), 'Cancellation Requested':('ADMIN',),
+        'Changes Requested':('HOD','HOI'),
     }.get(entry.action,())
-    if entry.action=='Changes Requested': roles=('HOD',) if entry.user_role=='ADMIN' else ()
-    if entry.action=='Confirmed' or (entry.action=='Rejected' and entry.user_role=='ADMIN') or entry.action in ('Amendment Approved','Amendment Rejected','Cancellation Approved','Cancellation Rejected'):
-        roles=('HOD','HOI')
-    if booking.booking_source == 'hod_request' and entry.action == 'Submitted':
-        roles = ('DOI',)
+    if booking.booking_source == 'hod_request' and entry.action in ('Submitted','Resubmitted'):
+        roles = ('HOSPITALITY',)
+    if entry.action == 'Confirmed':
+        roles = ('HOD',)
     recipients={booking.booked_by_id} if faculty else set()
     for name in roles:
         assignments=UserGroups.objects.filter(group__name=name,is_block=False,is_active=True,user__is_active=True)
@@ -38,6 +38,11 @@ def notify_event(entry):
             canonical = campus_key(booking.campus_code)
             campus_values.extend(alias for alias, key in CAMPUS_ALIASES.items() if key == canonical)
             assignments=assignments.filter(user__campus__in=campus_values)
+            if booking.requester_department:
+                department = booking.requester_department.strip().casefold()
+                assignments=assignments.filter(
+                    user__dept_code__iexact=department
+                ) if department else assignments
             if not booking.campus_code:continue
         recipients.update(assignments.values_list('user_id',flat=True))
     recipients.discard(entry.performed_by_id)
@@ -79,7 +84,7 @@ def activity_page(request):
     from .models import ClassroomMaintenance, ClassroomTransfer, ClassroomTransferRequest
 
     active_role = role(request.user)
-    if active_role not in ('ADMIN', 'DOI', 'HOD', 'HOI'):
+    if active_role not in ('ADMIN', 'HOSPITALITY', 'HOD', 'HOI'):
         return HttpResponseForbidden('Classroom activity requires a classroom management role.')
     booking_events = ClassroomBookingHistory.objects.filter(
         booking__in=visible(request.user).values('pk'),
@@ -92,7 +97,7 @@ def activity_page(request):
         'location': f'{event.booking.building_name} / {event.booking.room_code}',
         'url': reverse('classroom_requests') + f'?booking_id={event.booking_id}',
     } for event in booking_events]
-    if active_role in ('ADMIN', 'DOI', 'HOI'):
+    if active_role in ('ADMIN', 'HOSPITALITY', 'HOI'):
         for record in ClassroomMaintenance.objects.all().iterator():
             for event in record.history:
                 try:

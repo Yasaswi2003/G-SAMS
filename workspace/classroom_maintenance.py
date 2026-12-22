@@ -57,7 +57,7 @@ def maintenance_access(view):
     @wraps(view)
     def guarded(request, *args, **kwargs):
         if role(request.user) not in (*CLASSROOM_OPERATOR_ROLES, 'CAMPUS_ADMIN'):
-            return HttpResponseForbidden('Classroom maintenance requires DOI or Admin access.')
+            return HttpResponseForbidden('Classroom maintenance requires HOSPITALITY or Admin access.')
         return view(request, *args, **kwargs)
     return guarded
 
@@ -625,7 +625,7 @@ def schedule(request):
         record_id = data.get('id') or None
         catalog = _load_room_catalog()
         assigned_campus = str(request.user.campus or '').strip().upper()
-        if role(request.user) != 'DOI':
+        if role(request.user) != 'HOSPITALITY':
             catalog = ([room for room in catalog[0] if room.get('campus_key') == assigned_campus],
                        {key: room for key, room in catalog[1].items() if room.get('campus_key') == assigned_campus},
                        catalog[2])
@@ -815,7 +815,7 @@ def undo_floor(request):
     try:
         data = read_json(request)
         signed = loads(data.get('token') or '', salt=FLOOR_UNDO_SALT, max_age=900)
-        if signed['user'] != request.user.pk or (role(request.user) != 'DOI' and str(signed.get('campus', '')).casefold() != str(request.user.campus or '').casefold()):
+        if signed['user'] != request.user.pk or (role(request.user) != 'HOSPITALITY' and str(signed.get('campus', '')).casefold() != str(request.user.campus or '').casefold()):
             raise BadSignature
         reason = str(data.get('reason') or '').strip()
         if len(reason) > 5000:
@@ -881,8 +881,8 @@ def undo_floor(request):
 @require_GET
 def manage(request):
     active_role = role(request.user)
-    if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI', 'HOD'):
-        return HttpResponseForbidden('Maintenance history requires DOI, HOI or Admin access.')
+    if active_role not in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOI', 'HOD'):
+        return HttpResponseForbidden('Maintenance history requires HOSPITALITY, HOI or Admin access.')
     from .class_utilization import _campus_filter_options, _load_room_catalog
     rooms, rooms_by_key, _ = _load_room_catalog()
     assigned_campus = str(request.user.campus or '').strip().upper()

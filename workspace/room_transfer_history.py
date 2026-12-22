@@ -39,7 +39,7 @@ def session(item):
 
 def allowed(user, campus):
     return role(user) in ('ADMIN', 'CAMPUS_ADMIN') and campus_code(user.campus or '') == campus_code(campus) or (
-        role(user) == 'DOI' and bool(user.campus) and campus_code(user.campus) == campus_code(campus)
+        role(user) == 'HOSPITALITY' and bool(user.campus) and campus_code(user.campus) == campus_code(campus)
     ) or role(user) in ('HOI', 'HOD') and bool(user.campus) and campus_code(user.campus) == campus_code(campus)
 
 
@@ -77,9 +77,9 @@ def selected_transfer(request, kind, pk):
     else:
         raise Http404
     campuses = {campus_code(key.split('|')[0]) for key in (period['from_room'], period['to_room'])}
-    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI'):
+    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOI'):
         raise Http404
-    if role(request.user) in ('DOI', 'HOI', 'HOD', 'CAMPUS_ADMIN', 'ADMIN') and (
+    if role(request.user) in ('HOSPITALITY', 'HOI', 'HOD', 'CAMPUS_ADMIN', 'ADMIN') and (
         not request.user.campus or campus_code(request.user.campus) not in campuses
     ):
         raise Http404
@@ -370,7 +370,7 @@ def matches(entry, filters):
 @login_required
 @require_GET
 def history(request):
-    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'DOI', 'HOI', 'HOD'):
+    if role(request.user) not in ('ADMIN', 'CAMPUS_ADMIN', 'HOSPITALITY', 'HOI', 'HOD'):
         raise Http404
     filters = {name: request.GET.get(name, '').strip() for name in
                ('q', 'start', 'end', 'role', 'status')}

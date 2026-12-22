@@ -5,8 +5,8 @@ from django.conf import settings
 from django.db import migrations, models
 
 
-def ensure_doi_group(apps, schema_editor):
-    apps.get_model('auth', 'Group').objects.using(schema_editor.connection.alias).get_or_create(name='DOI')
+def ensure_hospitality_group(apps, schema_editor):
+    apps.get_model('auth', 'Group').objects.using(schema_editor.connection.alias).get_or_create(name='HOSPITALITY')
 
 
 class Migration(migrations.Migration):
@@ -45,5 +45,5 @@ class Migration(migrations.Migration):
                 'constraints': [models.UniqueConstraint(fields=('class_date', 'occurrence_key'), name='one_transfer_per_class_occurrence')],
             },
         ),
-        migrations.RunPython(ensure_doi_group, migrations.RunPython.noop),
+        migrations.RunPython(ensure_hospitality_group, migrations.RunPython.noop),
     ]

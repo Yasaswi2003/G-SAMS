@@ -5,7 +5,7 @@ from workspace.models import ClassroomEmailDelivery
 
 
 class Command(BaseCommand):
-    help = 'Retry failed maintenance and room-transfer email deliveries after SMTP is restored.'
+    help = 'Retry failed classroom booking, maintenance, and room-transfer email deliveries after SMTP is restored.'
 
     def add_arguments(self, parser):
         parser.add_argument('--limit', type=int, default=100)
@@ -17,8 +17,7 @@ class Command(BaseCommand):
             return
         deliveries = list(ClassroomEmailDelivery.objects.filter(
             status='failed',
-            notification_type__in=('maintenance', 'transfer', 'transfer_withdrawal'),
-            last_error__startswith='SMTPServerDisconnected:',
+            notification_type__in=('booking', 'maintenance', 'transfer', 'transfer_withdrawal'),
         ).order_by('created_at')[:limit])
         for delivery in deliveries:
             deliver(delivery.pk)
@@ -26,4 +25,4 @@ class Command(BaseCommand):
             pk__in=[delivery.pk for delivery in deliveries], status='sent',
         ).count()
         failed = len(deliveries) - sent
-        self.stdout.write(f'Retried {len(deliveries)} transfer/maintenance deliveries: {sent} sent, {failed} still failed.')
+        self.stdout.write(f'Retried {len(deliveries)} classroom email deliveries: {sent} sent, {failed} still failed.')
