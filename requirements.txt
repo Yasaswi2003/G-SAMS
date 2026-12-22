@@ -3,3 +3,4 @@ Django==5.2.12
 mssql-django==1.6
 dj-database-url==3.1.0
 psycopg[binary]==3.2.13
+python-dotenv==1.2.4
